@@ -12,6 +12,7 @@ import { normalizePhoneInput, phoneValidationMessage } from '../../utils/validat
 import { fetchAppSettings, saveAppSettings } from '../../appSettings'
 import { primeCycleIdsOf } from '../Accounting/salaryUtils'
 import { schoolYearLabel, academicYearStart } from '../Accounting/monthUtils'
+import { reminderTemplateWithDays } from '../Accounting/delinquenciesApi'
 import './Settings.css'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
@@ -32,7 +33,8 @@ const authCheckClient = SUPABASE_URL && SUPABASE_ANON_KEY
   })
   : null
 
-const textDefault = 'مرحباً، هذا تذكير من مركز أوسكار بخصوص مصاريف الدراسة للتلميذ(ة) {nom_eleve} لشهر {mois}.\n\nالمبلغ المستحق: {montant_du}.\n\nنرجو منكم تسوية الوضع في أقرب وقت ممكن.\n— مركز أوسكار'
+// {jours} : durée du retard, en jours (« 12 يوماً »).
+const textDefault = 'مرحباً، هذا تذكير من مركز أوسكار بخصوص مصاريف الدراسة للتلميذ(ة) {nom_eleve}، المتأخرة منذ {jours}.\n\nالمبلغ المستحق: {montant_du}.\n\nنرجو منكم تسوية الوضع في أقرب وقت ممكن.\n— مركز أوسكار'
 const salaryDefault = 'مرحباً {nom_prof},\n\nإليك كشف راتبك لشهر {mois}: {montant} درهم.\n\nشكراً على التزامك.\n— مركز أوسكار'
 
 const Trash = () => <svg viewBox="0 0 24 24"><path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-.9 13a2 2 0 0 1-2 1.9H7.9a2 2 0 0 1-2-1.9L5 6" /><path d="M10 11v6M14 11v6" /></svg>
@@ -517,7 +519,10 @@ export default function Settings() {
     })
     setTemplates(data.templates || {})
     setTemplateDrafts({
-      payment_reminder: data.templates?.payment_reminder?.content || textDefault,
+      // Un modèle enregistré avec {mois} s'affiche déjà converti en jours.
+      payment_reminder: data.templates?.payment_reminder?.content
+        ? reminderTemplateWithDays(data.templates.payment_reminder.content)
+        : textDefault,
       salary_bulletin: data.templates?.salary_bulletin?.content || salaryDefault,
     })
     setLoading(false)
@@ -669,6 +674,7 @@ export default function Settings() {
     .replace('{nom_eleve}', 'Yasmine Alaoui')
     .replace('{nom_prof}', 'M. Karimi')
     .replace('{mois}', 'Février 2026')
+    .replace('{jours}', '12 يوماً')
     .replace('{montant_du}', '1 200 DH')
     .replace('{montant}', '3 500 DH')
     .replace('{succursale}', 'Centre Oskar')
@@ -1326,7 +1332,7 @@ export default function Settings() {
             <TemplateEditor
               label="Rappel de paiement"
               value={templateDrafts.payment_reminder}
-              placeholders={['{nom_eleve}', '{montant_du}', '{mois}', '{succursale}']}
+              placeholders={['{nom_eleve}', '{montant_du}', '{jours}', '{succursale}']}
               onChange={(v) => setTemplateDrafts((d) => ({ ...d, payment_reminder: v }))}
               saving={templateSaving === 'payment_reminder'}
               onSave={() => saveTemplate('payment_reminder')}

@@ -213,20 +213,39 @@ export function waPhoneNumber(phone) {
   return digits
 }
 
+// Durée du retard en arabe, accordée au nombre : « يوم واحد », « يومان »,
+// « 5 أيام », « 12 يوماً ».
+export function arabicDays(count) {
+  const days = Math.max(0, Math.round(Number(count) || 0))
+  if (days === 1) return 'يوم واحد'
+  if (days === 2) return 'يومان'
+  if (days >= 3 && days <= 10) return `${days} أيام`
+  return `${days} يوماً`
+}
+
+// Modèle du rappel de paiement : le retard s'y donne en JOURS ({jours}), plus
+// en mois. Un modèle enregistré avant porte encore {mois} (« لشهر {mois} ») :
+// il est converti, pour que le message envoyé donne bien le nombre de jours.
+export function reminderTemplateWithDays(content) {
+  return String(content || '')
+    .replace(/لشهر\s*\{mois\}/g, 'المتأخرة منذ {jours}')
+    .replace(/\{mois\}/g, '{jours}')
+}
+
 export function buildReminderMessage(debtor, template, centerName) {
   const name = debtor.name
-  const months = String(debtor.months)
+  const days = arabicDays(debtor.days)
   const amount = `${debtor.debt.toLocaleString('fr-FR')} DH`
   if (template?.content) {
-    return template.content
-      .replace('{nom_eleve}', name)
-      .replace('{montant_du}', amount)
-      .replace('{mois}', months)
-      .replace('{succursale}', centerName || 'Centre Oskar')
+    return reminderTemplateWithDays(template.content)
+      .replace(/\{nom_eleve\}/g, name)
+      .replace(/\{montant_du\}/g, amount)
+      .replace(/\{jours\}/g, days)
+      .replace(/\{succursale\}/g, centerName || 'Centre Oskar')
   }
   return (
     `مرحباً، نذكركم أن تسوية مصاريف الدراسة للتلميذ(ة) ${name} ` +
-    `متأخرة بـ ${months} شهراً (المبلغ الإجمالي: ${amount}). نرجو القيام بالتسوية في أقرب وقت.`
+    `متأخرة منذ ${days} (المبلغ الإجمالي: ${amount}). نرجو القيام بالتسوية في أقرب وقت.`
   )
 }
 
