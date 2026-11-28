@@ -1063,6 +1063,39 @@ export default function FeesPage() {
     (selectedCoverage?.blockCovered.includes(name) ? selectedCoverage.block : null)
   const setIncreaseMode = (name, mode) => setIncreaseModes((prev) => ({ ...prev, [name]: mode }))
 
+  // « Reçu » : la somme que l'élève donne aujourd'hui, ajoutée à ce qui est
+  // déjà encaissé sur le mois. Ex. 75 DH reportés de septembre sur octobre,
+  // l'élève donne 150 DH : « Reçu » 150 → « Payé » 225, soit 75 DH qui
+  // soldent octobre et 75 DH d'avance sur novembre. Taper 150 dans « Payé »
+  // (le total du mois) ne laissait que 75 DH de plus : le reste était perdu.
+  const setSubjectReceived = (name, value) => {
+    const text = String(value ?? '').trim()
+    const received = Number(text.replace(',', '.'))
+    const extra = text !== '' && Number.isFinite(received) && received > 0 ? received : 0
+    setSubjectPaid(name, String(selectedAlreadyPaid(name) + extra))
+    setIncreaseMode(name, 'new')
+  }
+
+  // Mois qui recevront le surplus d'une matière : « Novembre 2026 », ou
+  // « Novembre 2026 et Décembre 2026 » si l'avance couvre plusieurs mois.
+  const selectedAdvanceMonthsLabel = (name, surplus) => {
+    if (!selected || !(surplus > 0)) return ''
+    const { student, index } = selected
+    const { parts } = allocateAcrossMonths(
+      surplus,
+      laterSubjectSlots({
+        student,
+        catalog,
+        name,
+        afterMonthKey: monthDate(index, Number(schoolYearStart)),
+        payments: paymentsByStudent[student.id] || [],
+        subjectRows: paymentSubjectsByStudent[student.id] || [],
+      })
+    )
+    const labels = parts.map((part) => `${monthLabelOf(part.monthKey)} (${part.amount.toLocaleString('fr-FR')} DH)`)
+    return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} et ${labels[labels.length - 1]}` : labels[0] || ''
+  }
+
   // Un paiement en bloc ne dit pas ce que chaque matière a reçu. Pour en
   // modifier une, on le détaille : chaque matière couverte reçoit une ligne de
   // sa part du bloc (blockSharesOf), à la date et au nom du paiement d'origine
@@ -1857,8 +1890,10 @@ export default function FeesPage() {
                   Sélectionnez les matières réglées ce mois-ci. « Prix » est le prix de la matière pour
                   ce mois seulement (½ pour un demi-mois) ; « Payé » est ce que l'élève a versé. Moins
                   que le prix : c'est une avance, la matière reste en orange jusqu'au paiement du reste.
-                  Plus que le prix : le surplus va en avance sur les mois suivants. Tout reste modifiable,
-                  même une fois le mois terminé.
+                  Plus que le prix : le surplus va en avance sur les mois suivants. Une matière déjà
+                  payée en partie a aussi « Reçu » : la somme donnée aujourd'hui, ajoutée à ce qui est
+                  déjà encaissé (ce qui dépasse le prix du mois passe au mois suivant). Tout reste
+                  modifiable, même une fois le mois terminé.
                 </p>
                 <div className="payment-subjects-list">
                   {selectedDue.map((name) => {
@@ -1914,7 +1949,8 @@ export default function FeesPage() {
                           )}
                           {checked && surplus > 0 && (
                             <small className="payment-advance-hint">
-                              dont {surplus.toLocaleString('fr-FR')} DH d'avance sur les mois suivants
+                              dont {surplus.toLocaleString('fr-FR')} DH d'avance sur{' '}
+                              {selectedAdvanceMonthsLabel(name, surplus) || 'les mois suivants'}
                             </small>
                           )}
                           {checked && already > 0 && paidTotal > already && (
@@ -1978,6 +2014,32 @@ export default function FeesPage() {
                             />
                             <b>DH</b>
                           </span>
+                          {already > 0 && (
+                            <span
+                              className="payment-amount-field payment-amount-field--received"
+                              title={`Somme donnée aujourd'hui, en plus des ${already.toLocaleString('fr-FR')} DH déjà encaissés sur ce mois`}
+                            >
+                              <em>Reçu</em>
+                              <button
+                                type="button"
+                                title={`L'élève donne un mois complet (${usualPrice.toLocaleString('fr-FR')} DH) : le reste va sur les mois suivants`}
+                                onClick={() => setSubjectReceived(name, String(usualPrice))}
+                              >
+                                +
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                inputMode="decimal"
+                                placeholder="0"
+                                aria-label={`Somme reçue aujourd'hui pour ${name}`}
+                                value={checked && paidTotal > already ? String(paidTotal - already) : ''}
+                                onChange={(event) => setSubjectReceived(name, event.target.value)}
+                              />
+                              <b>DH</b>
+                            </span>
+                          )}
                         </span>
                       </label>
                     )

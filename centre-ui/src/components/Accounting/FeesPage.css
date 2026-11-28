@@ -1218,3 +1218,13 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* « Reçu » : la somme donnée aujourd'hui, en plus de ce qui est déjà encaissé. */
+.payment-subject-row .payment-amount-field--received input {
+  border-color: #9fd8b8;
+  color: #15803d;
+}
+
+.payment-amount-field--received em {
+  color: #15803d;
+}
