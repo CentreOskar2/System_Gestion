@@ -9,6 +9,7 @@ import { downloadPdfDocument } from '../../pdf/downloadPdf'
 import StudentSheetPdf from '../../pdf/StudentSheetPdf'
 import { waPhoneNumber } from '../../Accounting/delinquenciesApi'
 import AddGradeModal from './AddGradeModal'
+import EditAttendanceModal from './EditAttendanceModal'
 import { formationRowPrice } from '../../Formations/formationsApi'
 import { eventPlaceLabel, fetchStudentEvents } from '../attendanceApi'
 
@@ -67,6 +68,10 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
   // Matière / groupe du suivi ('all' : tous).
   const [selectedPlace, setSelectedPlace] = useState('all')
   const [events, setEvents] = useState(null)
+  // Pointage en cours de modification, et compteur qui recharge le suivi
+  // après une modification ou une suppression.
+  const [editingEvent, setEditingEvent] = useState(null)
+  const [eventsVersion, setEventsVersion] = useState(0)
   const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
@@ -136,7 +141,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
     }
     loadEvents()
     return () => { cancelled = true }
-  }, [student.id, selectedMonth])
+  }, [student.id, selectedMonth, eventsVersion])
 
   // Matières / groupes des pointages, pour vérifier une matière à la fois.
   const eventPlaces = [...new Set((events || []).map(eventPlaceLabel))].sort((a, b) => a.localeCompare(b, 'fr'))
@@ -335,7 +340,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
               <div className="sheet-events-log">
                 <table>
                   <thead>
-                    <tr><th>Date</th><th>Matière / Groupe</th><th>Événement</th><th>Note / Détail</th></tr>
+                    <tr><th>Date</th><th>Matière / Groupe</th><th>Événement</th><th>Note / Détail</th><th aria-label="Actions" /></tr>
                   </thead>
                   <tbody>
                     {logEvents.map((event, index) => (
@@ -344,6 +349,15 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
                         <td>{eventPlaceLabel(event)}</td>
                         <td>{labelOf(event.event_type)}</td>
                         <td>{event.detail || '—'}</td>
+                        <td className="sheet-event-actions">
+                          <button
+                            type="button"
+                            title="Modifier ou supprimer ce pointage"
+                            onClick={() => setEditingEvent(event)}
+                          >
+                            ✎ Modifier
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -426,6 +440,15 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
           )}
         </main>
       </section>
+
+      {editingEvent && (
+        <EditAttendanceModal
+          student={student}
+          event={editingEvent}
+          onSaved={() => setEventsVersion((version) => version + 1)}
+          close={() => setEditingEvent(null)}
+        />
+      )}
 
       {gradeModalOpen && (
         <AddGradeModal

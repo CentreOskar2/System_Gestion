@@ -430,3 +430,11 @@ img.student-table-avatar {
   }
 }
 .paid-card-detail { color: #3f6b4c; font-size: .74rem; font-weight: 600; }
+
+/* Fiche élève : corriger un pointage déjà enregistré. */
+.sheet-events-log td.sheet-event-actions { width: 1%; white-space: nowrap; text-align: right; }
+.sheet-event-actions button { padding: 5px 10px; border: 1px solid #d9e1ee; border-radius: 8px; background: #fff; color: #315fec; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.sheet-event-actions button:hover { border-color: #a9c0ff; background: #f5f8ff; }
+.attendance-edit-type { margin-top: 18px; }
+.attendance-modal footer button.attendance-delete { margin-right: auto; border-color: #f3c4c4; color: #c0392b; }
+.attendance-modal footer button.attendance-delete:hover { background: #fff3f3; }

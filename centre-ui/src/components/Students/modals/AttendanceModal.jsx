@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Icon from '../../Icon'
-import { supabase } from '../../../supabaseClient'
 import { attendanceItems } from '../data/mockStudents'
-import { saveAttendanceEvents } from '../attendanceApi'
+import { fetchAttendancePlaces, saveAttendanceEvents } from '../attendanceApi'
 import { reserveWhatsAppWindow, whatsappLink } from '../../Accounting/delinquenciesApi'
 import { today } from '../utils/studentHelpers'
 
@@ -48,61 +47,7 @@ export default function AttendanceModal({ student, close }) {
       if (!student?.id) return
       setLoadingGroups(true)
       try {
-        const { data, error: fetchError } = await supabase
-          .from('student_subscriptions')
-          .select('group_id, subject_id, groups(name), subjects(name)')
-          .eq('student_id', student.id)
-          .order('group_id', { ascending: true })
-
-        if (fetchError) throw new Error(fetchError.message)
-
-        const subjectGroups = new Map()
-        for (const row of data || []) {
-          const groupId = row.group_id
-          const subjectId = row.subject_id
-          if (!groupId || !subjectId) continue
-          const subjectName = row.subjects?.name || 'Matière'
-          const groupName = row.groups?.name || `Groupe ${groupId}`
-          const label = `${subjectName} — ${groupName}`
-          const optionId = `${groupId}::${subjectId}`
-          if (!subjectGroups.has(optionId)) {
-            subjectGroups.set(optionId, {
-              id: optionId,
-              groupId: String(groupId),
-              subjectId: String(subjectId),
-              label,
-              subjectName,
-              groupName,
-            })
-          }
-        }
-
-        // Au forfait l'élève n'a pas de ligne par matière : le suivi se fait
-        // au niveau de son groupe, qui couvre toutes les matières.
-        if (subjectGroups.size === 0) {
-          const { data: memberships, error: groupsError } = await supabase
-            .from('group_students')
-            .select('group_id, groups(name)')
-            .eq('student_id', student.id)
-          if (groupsError) throw new Error(groupsError.message)
-          for (const row of memberships || []) {
-            if (!row.group_id) continue
-            const groupName = row.groups?.name || `Groupe ${row.group_id}`
-            const optionId = `${row.group_id}::`
-            if (!subjectGroups.has(optionId)) {
-              subjectGroups.set(optionId, {
-                id: optionId,
-                groupId: String(row.group_id),
-                subjectId: null,
-                label: groupName,
-                subjectName: '',
-                groupName,
-              })
-            }
-          }
-        }
-
-        const nextOptions = [...subjectGroups.values()].sort((a, b) => a.label.localeCompare(b.label, 'fr'))
+        const nextOptions = await fetchAttendancePlaces(student.id)
         if (!active) return
         setGroupOptions(nextOptions)
         // Choisie d'office seulement s'il n'y en a qu'une : avec plusieurs
