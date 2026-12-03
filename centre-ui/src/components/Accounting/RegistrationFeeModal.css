@@ -127,3 +127,117 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Badges : tous ouvrent la fenêtre des frais. */
+.registration-badge.paid { cursor: pointer; }
+.registration-badge.paid:hover { background: #d3f2d8; }
+.registration-badge.exempt { background: #eef1f6; color: #4b5870; cursor: pointer; }
+.registration-badge.refunded { background: #f3e8ff; color: #7e22ce; cursor: pointer; }
+
+/* Fenêtre : état exonéré / remboursé. */
+.registration-fee-state {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.registration-fee-state.exempt { background: #eef1f6; color: #34425b; }
+.registration-fee-state.refunded { background: #f7f0ff; color: #6b21a8; }
+.registration-fee-state button {
+  justify-self: start;
+  margin-top: 6px;
+  padding: 6px 12px;
+  border: 1px solid #cfd8e6;
+  border-radius: 8px;
+  background: #fff;
+  color: #34425b;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Versements / remboursements avec leurs boutons de correction. */
+.registration-fee-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.registration-fee-line > span { flex: 1; min-width: 0; }
+.registration-fee-line small { color: #647088; }
+.registration-fee-line button {
+  padding: 2px 8px;
+  border: 1px solid #cfe3d3;
+  border-radius: 6px;
+  background: #fff;
+  color: #34425b;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.registration-fee-line input {
+  width: 90px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #c9d5ea;
+  border-radius: 6px;
+  font: inherit;
+}
+.registration-fee-history.refunds { background: #f7f0ff; color: #6b21a8; }
+.registration-fee-history.refunds .registration-fee-line button { border-color: #e4d0fa; }
+
+.registration-fee-secondary {
+  flex: none;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid #315fec;
+  border-radius: 10px;
+  background: #fff;
+  color: #315fec;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Exonérer / Rembourser. */
+.registration-fee-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+.registration-fee-actions button,
+.registration-fee-panel div button {
+  padding: 8px 14px;
+  border: 1px solid #d9e1ee;
+  border-radius: 9px;
+  background: #fff;
+  color: #34425b;
+  font-weight: 700;
+  cursor: pointer;
+}
+.registration-fee-actions button.danger { border-color: #e4d0fa; color: #7e22ce; }
+.registration-fee-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #dce3ed;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+.registration-fee-panel.refund { border-color: #e4d0fa; background: #fbf7ff; }
+.registration-fee-panel label { display: grid; gap: 4px; color: #34425b; font-weight: 600; font-size: 0.9rem; }
+.registration-fee-panel textarea {
+  min-height: 70px;
+  padding: 10px 12px;
+  border: 1px solid #d9e1ee;
+  border-radius: 9px;
+  font: inherit;
+  resize: vertical;
+}
+.registration-fee-panel small { color: #647088; }
+.registration-fee-panel div { display: flex; justify-content: flex-end; gap: 10px; }
+.registration-fee-panel div button.primary { border-color: #315fec; background: #315fec; color: #fff; }
+.registration-fee-panel div button.primary.danger { border-color: #7e22ce; background: #7e22ce; }
+.registration-fee-panel div button:disabled,
+.registration-fee-actions button:disabled { opacity: 0.6; cursor: not-allowed; }

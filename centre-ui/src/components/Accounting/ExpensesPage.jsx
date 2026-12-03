@@ -7,7 +7,8 @@ import { supabase } from '../../supabaseClient'
 import { fetchAllRows } from '../../utils/fetchAllRows'
 import { useBranch } from '../../context/BranchContext'
 import { useAuth } from '../../context/AuthContext'
-import { calendarMonthOptions, currentMonthKey, formatShortDate, schoolYearOptions } from './monthUtils'
+import { accountingDayBucket, calendarMonthOptions, currentMonthKey, formatShortDate, schoolYearOptions } from './monthUtils'
+import { fetchRegistrationFeeRefunds } from './registrationFeesApi'
 import { fetchTeacherSalaries } from './salariesApi'
 import { fetchTeacherAdvances, indexAdvances } from './advancesApi'
 import TeacherAdvancesPanel from './TeacherAdvancesPanel'
@@ -81,6 +82,10 @@ export default function ExpensesPage() {
   // Avances, sans leur montant — visible donc aussi hors de la direction.
   const [validatedSalaryKeys, setValidatedSalaryKeys] = useState(() => new Set())
   const [recurringCharges, setRecurringCharges] = useState([])
+  // Remboursements de frais d'inscription : affichés dans les Achats comme
+  // historique, avec leur commentaire et leur date. Ils sont déjà déduits de
+  // la caisse (et du résultat) : ils ne comptent PAS dans les totaux ici.
+  const [refundNotes, setRefundNotes] = useState([])
   const [branches, setBranches] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -125,10 +130,14 @@ export default function ExpensesPage() {
     if (branchFilter) {
       recurringQuery = recurringQuery.eq('branch_id', branchFilter)
     }
-    const [branchesRes, expensesRes, recurringRes] = await Promise.all([
+    const [branchesRes, expensesRes, recurringRes, refunds] = await Promise.all([
       supabase.from('branches').select('id, name').order('name'),
       fetchAllRows(expensesQuery),
       recurringQuery,
+      fetchRegistrationFeeRefunds().catch((refundError) => {
+        console.error(refundError)
+        return []
+      }),
     ])
     const loadError = [branchesRes.error, expensesRes.error, recurringRes.error].find(Boolean)
     if (loadError) {
@@ -138,6 +147,19 @@ export default function ExpensesPage() {
     }
     const branchMap = Object.fromEntries((branchesRes.data || []).map((b) => [b.id, b.name]))
     setBranches(branchesRes.data || [])
+    setRefundNotes(
+      refunds
+        .filter((refund) => !branchFilter || refund.branchId === branchFilter)
+        .map((refund) => ({
+          id: `refund-${refund.id}`,
+          title: `Remboursement frais d'inscription — ${refund.studentName}`,
+          comment: refund.comment,
+          amount: refund.amount,
+          charge_date: accountingDayBucket(refund.refunded_at),
+          branch: branchMap[refund.branchId] || '—',
+          isRefund: true,
+        }))
+    )
     setRecurringCharges((recurringRes.data || []).map((r) => ({ ...r, branch: branchMap[r.branch_id] || '—' })))
 
     const rows = expensesRes.data || []
@@ -232,6 +254,14 @@ export default function ExpensesPage() {
     [expenses, inSelectedPeriod]
   )
   const purchases = useMemo(() => filteredExpenses.filter((item) => !item.isSalary), [filteredExpenses])
+  // Achats + remboursements de la période, du plus récent au plus ancien.
+  const purchaseRows = useMemo(
+    () =>
+      [...purchases, ...refundNotes.filter((note) => inSelectedPeriod(note.charge_date))].sort((a, b) =>
+        String(b.charge_date || '').localeCompare(String(a.charge_date || ''))
+      ),
+    [purchases, refundNotes, inSelectedPeriod]
+  )
   const salaryCharges = useMemo(() => filteredExpenses.filter((item) => item.isSalary), [filteredExpenses])
   // Une avance se range au mois de salaire dont elle est déduite.
   const filteredAdvances = useMemo(
@@ -486,12 +516,24 @@ export default function ExpensesPage() {
                     <tr>
                       <td colSpan={6} className="expense-empty">Chargement des achats...</td>
                     </tr>
-                  ) : purchases.length === 0 ? (
+                  ) : purchaseRows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="expense-empty">Aucun achat enregistré sur cette période.</td>
                     </tr>
                   ) : (
-                    purchases.map((item) => (
+                    purchaseRows.map((item) => item.isRefund ? (
+                      <tr key={item.id} className="expense-refund-note">
+                        <td>
+                          <b>{item.title}</b>
+                          {item.comment && <small>{item.comment}</small>}
+                        </td>
+                        <td>{formatAmount(item.amount)}</td>
+                        <td>{formatShortDate(item.charge_date)}</td>
+                        <td>{item.branch}</td>
+                        <td><span className="expense-type refund">Remboursement</span></td>
+                        <td><small>Déjà déduit de la caisse — non compté ici</small></td>
+                      </tr>
+                    ) : (
                       <tr key={item.id}>
                         <td><b>{item.title}</b></td>
                         <td>{formatAmount(item.amount)}</td>

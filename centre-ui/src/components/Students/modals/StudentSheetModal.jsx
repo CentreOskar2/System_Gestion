@@ -40,7 +40,7 @@ const sumAmounts = (rows) => rows.reduce((sum, row) => sum + (Number(row.amount)
 // Sommes réellement encaissées pour l'élève, comptées comme la caisse
 // (feesApi.js, cashPayments) : chaque matière réglée, plus chaque mois payé en
 // bloc. Le résumé d'un mois réglé matière par matière n'est pas recompté.
-function cashTotalsOf({ monthPayments, subjectRows, registrationPayments, formationPayments }) {
+function cashTotalsOf({ monthPayments, subjectRows, registrationPayments, registrationRefunds = [], formationPayments }) {
   const rowsByMonth = {}
   for (const row of subjectRows) {
     const month = normalizeMonthKey(row.month)
@@ -53,7 +53,8 @@ function cashTotalsOf({ monthPayments, subjectRows, registrationPayments, format
       isBlockPayment(payment, rowsByMonth[normalizeMonthKey(payment.month)])
   )
   const tuition = sumAmounts(subjectRows) + sumAmounts(blockPayments)
-  const registration = sumAmounts(registrationPayments)
+  // Frais d'inscription gardés par le centre : versés moins remboursés.
+  const registration = sumAmounts(registrationPayments) - sumAmounts(registrationRefunds)
   const formations = sumAmounts(formationPayments)
   return { tuition, registration, formations, total: tuition + registration + formations }
 }
@@ -78,7 +79,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
     let cancelled = false
     async function load() {
       try {
-        const [subsRes, paymentsRes, gradesRes, subjectRowsRes, registrationRes, formationRes] = await Promise.all([
+        const [subsRes, paymentsRes, gradesRes, subjectRowsRes, registrationRes, formationRes, refundsRes] = await Promise.all([
           supabase
             .from('student_subscriptions')
             .select('subject_id, group_id, teacher_id, pricing_type, monthly_price, subjects(name), groups(name)')
@@ -104,6 +105,11 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
             .from('formation_payments')
             .select('amount, student_formations!inner(student_id)')
             .eq('student_formations.student_id', student.id),
+          // Absente avant la migration 047 : l'erreur laisse simplement data vide.
+          supabase
+            .from('registration_fee_refunds')
+            .select('amount')
+            .eq('student_id', student.id),
         ])
         if (cancelled) return
         setSubscriptions(subsRes.data || [])
@@ -113,6 +119,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
           monthPayments: paymentsRes.data || [],
           subjectRows: subjectRowsRes.data || [],
           registrationPayments: registrationRes.data || [],
+          registrationRefunds: refundsRes.data || [],
           formationPayments: formationRes.data || [],
         }))
       } catch (err) {

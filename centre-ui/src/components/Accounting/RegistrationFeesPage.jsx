@@ -204,9 +204,11 @@ export default function RegistrationFeesPage() {
     [students, cycleFilter, levelFilter]
   )
 
-  const { paidRows, unpaidRows, totalCollected } = useMemo(() => {
+  const { paidRows, unpaidRows, totalCollected, totalRefunded, exemptCount } = useMemo(() => {
     const paid = []
     const unpaid = []
+    let refunded = 0
+    let exempt = 0
     for (const student of filteredStudents) {
       const fee = fees[student.id]
       const payments = fee?.payments || []
@@ -228,6 +230,21 @@ export default function RegistrationFeesPage() {
         })
       }
 
+      // Remboursements rendus pendant la période : ils sortent de la caisse.
+      refunded += (fee?.refunds || [])
+        .filter(
+          (refund) =>
+            (!month || accountingDayBucket(refund.refunded_at).slice(0, 7) === month) &&
+            (isCenterWide || refund.refunded_by === user?.id)
+        )
+        .reduce((sum, refund) => sum + refund.amount, 0)
+
+      // Exonéré ou remboursé (parti) : il ne doit plus rien.
+      if (fee?.status === 'exempt' || fee?.status === 'refunded') {
+        if (fee.status === 'exempt') exempt += 1
+        continue
+      }
+
       // Reste dû à la fin de la période : inscrit à cette date et pas encore
       // soldé (ou soldé seulement après). Un élève parti n'est plus relancé.
       const due = fee ? fee.amount : toNumber(appSettings?.registrationFee)
@@ -244,7 +261,10 @@ export default function RegistrationFeesPage() {
     return {
       paidRows: paid.sort(byName),
       unpaidRows: unpaid.sort(byName),
-      totalCollected: paid.reduce((sum, row) => sum + row.amount, 0),
+      // Ce que la caisse a réellement gardé : encaissé moins remboursé.
+      totalCollected: paid.reduce((sum, row) => sum + row.amount, 0) - refunded,
+      totalRefunded: refunded,
+      exemptCount: exempt,
     }
   }, [filteredStudents, fees, month, periodEnd, isCenterWide, user?.id, appSettings])
 
@@ -330,6 +350,9 @@ export default function RegistrationFeesPage() {
           <article>
             <span>{isCenterWide ? 'Total encaissé' : 'Mes encaissements'} — {periodLabel}</span>
             <strong>{totalCollected.toLocaleString('fr-FR')} DH</strong>
+            {totalRefunded > 0 && (
+              <small>Après {totalRefunded.toLocaleString('fr-FR')} DH remboursés</small>
+            )}
             <i className="fee-stat-icon fee-stat-icon--green"><TrendingUp size={20} /></i>
           </article>
           <button
@@ -353,6 +376,7 @@ export default function RegistrationFeesPage() {
             <strong>{loading ? '…' : unpaidRows.length}</strong>
             <small>
               {unpaidRows.reduce((sum, row) => sum + row.amount, 0).toLocaleString('fr-FR')} DH à encaisser
+              {exemptCount > 0 && ` · ${exemptCount} exonéré${exemptCount > 1 ? 's' : ''}`}
             </small>
             <i className="fee-stat-icon fee-stat-icon--red"><UserX size={20} /></i>
           </button>

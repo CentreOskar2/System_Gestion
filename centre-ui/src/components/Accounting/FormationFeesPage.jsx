@@ -248,7 +248,7 @@ export default function FormationFeesPage() {
         for (const payment of list) {
           const amount = toNumber(payment.amount)
           if (String(payment.id).startsWith('registration-')) {
-            lines.push({ label: "Frais d'inscription", month: '', amount })
+            lines.push({ label: payment.label || "Frais d'inscription", month: '', amount })
             continue
           }
           const monthKey = normalizeMonthKey(payment.month)
@@ -649,8 +649,13 @@ export default function FormationFeesPage() {
           name={feeModal.row.studentName}
           code={feeModal.row.code}
           schoolYear={schoolYearKeyLabel}
+          studentId={feeModal.row.studentId}
+          userId={user?.id || null}
           fee={registrationFeeOf(feeModal.row)}
           defaultAmount={toNumber(appSettings?.registrationFee)}
+          onUpdated={(fee) => {
+            if (fee) setRegistrationFees((prev) => ({ ...prev, [feeModal.row.studentId]: fee }))
+          }}
           note="Cet élève ne suit aucun cycle : ses frais d'inscription se règlent ici. Ils ne seront plus demandés cette année, même s'il rejoint un cycle plus tard."
           error={error}
           saving={saving}

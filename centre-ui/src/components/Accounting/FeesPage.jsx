@@ -813,7 +813,7 @@ export default function FeesPage() {
         for (const payment of list) {
           const amount = toNumber(payment.amount)
           if (String(payment.id).startsWith('registration-')) {
-            lines.push({ label: "Frais d'inscription", month: '', amount })
+            lines.push({ label: payment.label || "Frais d'inscription", month: '', amount })
             continue
           }
           const monthKey = normalizeMonthKey(payment.month)
@@ -2208,12 +2208,18 @@ export default function FeesPage() {
           name={feeModal.student.name}
           code={feeModal.student.code}
           schoolYear={schoolYearKeyLabel}
+          studentId={feeModal.student.id}
+          userId={user?.id || null}
           fee={registrationFeeOf(feeModal.student)}
           defaultAmount={toNumber(appSettings?.registrationFee)}
           error={error}
           saving={saving}
           onClose={() => setFeeModal(null)}
           onSubmit={validateRegistrationFee}
+          onUpdated={(fee) => {
+            if (fee) setRegistrationFees((prev) => ({ ...prev, [feeModal.student.id]: fee }))
+            invalidateFeesCache()
+          }}
         />
       )}
 

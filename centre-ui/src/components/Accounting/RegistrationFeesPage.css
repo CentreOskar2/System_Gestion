@@ -125,3 +125,6 @@
     padding: 16px;
   }
 }
+
+/* « Après X DH remboursés » sous le total encaissé. */
+.fee-stats article > small { display: block; margin-top: 6px; color: #7e22ce; font-size: .8rem; font-weight: 600; }

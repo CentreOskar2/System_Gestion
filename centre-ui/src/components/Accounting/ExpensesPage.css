@@ -104,3 +104,8 @@
 .expenses-table td .expense-type.auto{margin-left:8px}
 .expenses-table td:first-child .expense-type,.expenses-table td .expense-type:first-child{margin-left:0}
 @media(max-width:900px){.expenses-pages{display:flex;width:100%}.expenses-pages button{flex:1;padding:11px 8px;font-size:.9rem}.expenses-link{justify-content:center}}
+
+/* Remboursement de frais d'inscription : simple historique dans les Achats. */
+.expense-refund-note td { color: #6b21a8; background: #fbf7ff; }
+.expense-refund-note td small { display: block; margin-top: 3px; color: #7c6a93; font-size: .8rem; }
+.expense-type.refund { background: #f3e8ff; color: #7e22ce; }
