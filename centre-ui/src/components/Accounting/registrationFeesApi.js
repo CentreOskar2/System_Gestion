@@ -82,8 +82,13 @@ export function withPaymentSummary(row) {
 
 export async function fetchRegistrationFees(schoolYear) {
   if (!schoolYear) return {}
+  // Lu par pages (fetchAllRows) : au-delà de 1000 élèves, une seule requête
+  // perdait en silence les frais les plus récents — un élève venait de payer,
+  // et réapparaissait « Impayé » au rechargement.
   const { data, error } = await selectFees((columns) =>
-    supabase.from('registration_fees').select(columns).eq('school_year', schoolYear)
+    fetchAllRows(() =>
+      supabase.from('registration_fees').select(columns).eq('school_year', schoolYear).order('id')
+    )
   )
 
   // Before the registration_fees migration has been applied, behave as if no fee
