@@ -165,6 +165,34 @@ export function blockSharesOf({ student, catalog, coverage }) {
   return shares
 }
 
+// Versements au forfait (préscolaire, primaire...) : lignes de
+// student_payment_subjects SANS matière (migration 048), une par somme reçue,
+// comme l'avance par matière des autres niveaux. Ex. forfait 400 DH, l'élève
+// verse 200 DH : le mois est partiel (orange), il reste 200 DH, et il passe
+// dans Retards & Impayés une fois l'échéance dépassée.
+export const isForfaitRow = (row) => !row?.subject_id
+
+// Situation d'un mois au forfait :
+//   - paiement en bloc (student_payments sans versement qui le précède) :
+//     réglé, quel que soit son montant (demi-mois, remise, paiement ancien) ;
+//   - versements : réglé quand ils atteignent le forfait prévu (due_amount),
+//     partiel sinon ;
+//   - rien : le forfait entier reste dû.
+export function forfaitMonthStatus(coverage, monthlyDue) {
+  const rows = (coverage?.rows || []).filter(isForfaitRow)
+  if (coverage?.block) {
+    const amount = toNumber(coverage.block.amount)
+    return { rows, paidAmount: amount, dueAmount: amount, remaining: 0, settled: true, partial: false }
+  }
+  if (rows.length > 0) return subjectMonthStatus(rows)
+  if (coverage?.payment) {
+    const amount = toNumber(coverage.payment.amount)
+    return { rows, paidAmount: amount, dueAmount: amount, remaining: 0, settled: true, partial: false }
+  }
+  const due = toNumber(monthlyDue)
+  return { rows, paidAmount: 0, dueAmount: due, remaining: due, settled: false, partial: false }
+}
+
 // Ce qui reste à régler sur un mois :
 //   - settled   : le mois est entièrement réglé (même règle que le calendrier) ;
 //   - unpaid    : matières dues et non soldées, avec ce qui reste à payer (le
@@ -177,8 +205,8 @@ export function blockSharesOf({ student, catalog, coverage }) {
 export function monthBalanceOf({ student, catalog, monthKey, payments = [], subjectRows = [], asOfDay = null }) {
   const coverage = monthCoverageOf({ student, monthKey, payments, subjectRows, asOfDay })
   if (!isSegmentedPayment(catalog, student)) {
-    const settled = Boolean(coverage.payment)
-    return { ...coverage, settled, unpaid: [], remaining: settled ? 0 : toNumber(student.du_mois) }
+    const forfait = forfaitMonthStatus(coverage, student.du_mois)
+    return { ...coverage, forfait, settled: forfait.settled, unpaid: [], remaining: forfait.remaining }
   }
   const unpaid = coverage.due
     .filter((name) => !coverage.paid.includes(name))

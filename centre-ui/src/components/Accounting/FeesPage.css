@@ -1228,3 +1228,36 @@
 .payment-amount-field--received em {
   color: #15803d;
 }
+
+/* Forfait (préscolaire, primaire) : une avance a été versée, il reste à payer.
+   Même couleur que la matière en avance des autres niveaux. */
+.payment-dot.partial {
+  background: #f59e0b;
+}
+
+/* Forfait payé en dessous de son montant : avance ou prix réduit du mois. */
+.forfait-mode {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  color: #344054;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.forfait-mode label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.forfait-mode input {
+  accent-color: #315fec;
+}
+
+.receipt-button.danger {
+  border-color: #f5c2c7;
+  color: #d6293e;
+}

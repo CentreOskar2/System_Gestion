@@ -27,7 +27,7 @@ import { fetchAppSettings } from '../../appSettings'
 import { fetchRegistrationFees, recordRegistrationFeePayment, registrationFeeCashPayments } from './registrationFeesApi'
 import RegistrationFeeModal from './RegistrationFeeModal'
 import RegistrationFeeBadge from './RegistrationFeeBadge'
-import { blockSharesOf, isSegmentedPayment as isSegmentedPaymentOf, localMonthKey, monthBalanceOf, monthCoverageOf } from './tuitionCoverage'
+import { blockSharesOf, forfaitMonthStatus, isSegmentedPayment as isSegmentedPaymentOf, localMonthKey, monthBalanceOf, monthCoverageOf } from './tuitionCoverage'
 import {
   allocateAcrossMonths,
   applySubjectPaymentChanges,
@@ -456,7 +456,7 @@ function AdvanceReceiptsModal({ receipts, close, onPrint }) {
         <div className="advance-receipt-list">
           {receipts.map((item) => (
             <div className="advance-receipt-item" key={item.month}>
-              <span>Reçu — {item.month} · {item.student.du_mois} DH</span>
+              <span>Reçu — {item.month} · {item.total ?? item.student.du_mois} DH</span>
               <button onClick={() => onPrint(item)}><Printer size={18} /> <b>Imprimer</b></button>
             </div>
           ))}
@@ -515,6 +515,10 @@ export default function FeesPage() {
   // avance sur les mois suivants.
   const [paidTotals, setPaidTotals] = useState({})
   const [blockAmount, setBlockAmount] = useState('')
+  // Forfait payé en dessous de son montant : « advance » (avance, le reste est
+  // dû et le mois reste orange) ou « reduced » (prix réduit pour ce mois :
+  // demi-mois, remise — le mois est réglé).
+  const [blockMode, setBlockMode] = useState('advance')
   // Montant augmenté sur une matière déjà payée : « new » (versement reçu
   // aujourd'hui, par défaut) ou « correction » (le dernier versement, à sa date).
   const [increaseModes, setIncreaseModes] = useState({})
@@ -750,6 +754,11 @@ export default function FeesPage() {
   const monthBlockShares = (student, index, coverage = monthCoverage(student, index)) =>
     blockSharesOf({ student, catalog, coverage })
 
+  // Mois au forfait : réglé, partiel (avance versée) ou dû — voir
+  // forfaitMonthStatus. Les versements sont des lignes sans matière.
+  const monthForfait = (student, index, asOfDay = null) =>
+    forfaitMonthStatus(monthCoverage(student, index, asOfDay), student.du_mois)
+
   // Tous les mois restent modifiables, par tous les rôles (secrétaires
   // comprises), même une fois terminés. Une correction qui touche la caisse
   // d'un jour passé demande toujours une confirmation.
@@ -761,9 +770,10 @@ export default function FeesPage() {
       // Payé seulement si TOUTES les matières dues ce mois-ci le sont.
       const { payment, paid, due } = monthCoverage(student, index)
       if (due.length > 0 ? due.every((name) => paid.includes(name)) : Boolean(payment)) return 'paid'
-    } else {
-      const payment = (paymentsByStudent[student.id] || []).find((p) => normalizeMonthKey(p.month) === key)
-      if (payment && (payment.status === 'paid' || payment.status === 'validé')) return 'paid'
+    } else if (monthForfait(student, index).settled) {
+      // Forfait : réglé quand ce qui a été versé atteint le forfait du mois
+      // (une avance laisse le mois partiel, voir forfaitMonthStatus).
+      return 'paid'
     }
     if (!student.active) return 'inactive'
     // Un mois n'est exigible qu'à partir du jour de paiement de l'élève
@@ -937,6 +947,16 @@ export default function FeesPage() {
     selectedBlockShares[name] ?? selectedCoverage?.bySubject[name]?.paidAmount ?? 0
   // Forfait déjà réglé : corrigeable et annulable, quel que soit le mois.
   const selectedBlockPayment = selected ? monthPaymentOf(selected.student, selected.index) : null
+  // Forfait du mois ouvert dans la modale, et ses versements s'il a été payé en
+  // plusieurs fois (avance, puis le reste) : « 200 DH le 05/10 · 200 DH le 02/11 ».
+  const selectedForfait = selected && !isSegmentedPayment(selected.student) ? monthForfait(selected.student, selected.index) : null
+  const selectedForfaitInstallments = Boolean(selectedForfait?.rows.length) && !selectedCoverage?.block
+  const selectedForfaitLabel = selectedForfaitInstallments
+    ? [...selectedForfait.rows]
+        .sort((a, b) => new Date(a.paid_at || 0) - new Date(b.paid_at || 0))
+        .map((row) => `${toNumber(row.amount).toLocaleString('fr-FR')} DH le ${formatFrenchDate(normalizeDateKey(row.paid_at))}`)
+        .join(' · ')
+    : ''
   // Matière retirée à l'élève depuis ce mois-là : elle reste affichée ici.
   const selectedEndedSubject = (name) => Boolean(selected) && !selected.student.chosen.includes(name)
 
@@ -956,6 +976,19 @@ export default function FeesPage() {
     // porte ce qui a été payé.
     if (isSegmentedPayment(student) && monthCoverage(student, index).rows.length > 0) {
       return subjectsReceiptFor(student, index)
+    }
+    // Forfait versé en plusieurs fois : ce qui a été reçu, et le reste dû.
+    if (!isSegmentedPayment(student)) {
+      const forfait = monthForfait(student, index)
+      if (forfait.rows.length > 0 && !monthCoverage(student, index).block) {
+        const [line] = studentLineItems(student, catalog)
+        return {
+          ...base,
+          total: forfait.paidAmount,
+          lines: [{ name: line?.name || 'Forfait', amount: forfait.paidAmount }],
+          remaining: forfait.remaining,
+        }
+      }
     }
     const payment = monthPaymentOf(student, index)
     if (!payment) return base
@@ -1053,7 +1086,16 @@ export default function FeesPage() {
     const status = stateOf(student, index)
     if (status === 'inactive' || status === 'disabled') return
     showPaymentForm(student, index, paymentsByStudent[student.id] || [], paymentSubjectsByStudent[student.id] || [])
-    setBlockAmount(String(monthBlockAmount(student, index)))
+    // Forfait avec une avance : on propose d'encaisser le reste.
+    const forfait = isSegmentedPayment(student) ? null : monthForfait(student, index)
+    setBlockAmount(String(forfait?.partial ? forfait.remaining : monthBlockAmount(student, index)))
+    setBlockMode('advance')
+  }
+
+  // Demi-mois au forfait : la moitié du forfait, comptée comme prix du mois.
+  const setHalfForfait = () => {
+    setBlockAmount(String(Math.round((selected?.student.du_mois || 0) / 2)))
+    setBlockMode('reduced')
   }
 
   // Dernier versement d'une matière dans la modale (celui qu'une correction
@@ -1150,9 +1192,74 @@ export default function FeesPage() {
       const month = monthDate(index, Number(schoolYearStart))
 
       if (!isSegmentedPayment(student)) {
-        // Forfait / sans matière propre : un seul bloc, au montant saisi
-        // (le forfait habituel par défaut).
-        const amount = enteredAmount(blockAmount, student.du_mois || 0)
+        const forfait = monthForfait(student, index)
+        const monthly = student.du_mois || 0
+        const [line] = studentLineItems(student, catalog)
+        const lineName = line?.name || 'Forfait'
+        // Avance au forfait : chaque somme reçue est une ligne sans matière,
+        // comptée dans la caisse du jour où elle a été reçue. Le mois est
+        // réglé (résumé student_payments) quand les versements atteignent le
+        // forfait, il reste orange sinon.
+        const recordForfaitPayment = async (amount, dueAmount, paidBefore) => {
+          const paidAt = new Date().toISOString()
+          const { error: rowError } = await supabase.from('student_payment_subjects').insert({
+            student_id: student.id,
+            subject_id: null,
+            month,
+            amount,
+            due_amount: dueAmount,
+            paid_at: paidAt,
+            paid_by: user?.id || null,
+          })
+          if (rowError) {
+            throw new Error(
+              /subject_id/.test(rowError.message)
+                ? "Avance au forfait impossible : la migration 048 (versements au forfait) n'est pas encore appliquée sur la base."
+                : rowError.message
+            )
+          }
+          const total = paidBefore + amount
+          if (total >= dueAmount) {
+            const { error: summaryError } = await supabase.from('student_payments').upsert(
+              { student_id: student.id, month, amount: total, status: 'paid', paid_at: paidAt, paid_by: user?.id || null },
+              { onConflict: 'student_id,month' }
+            )
+            if (summaryError) throw summaryError
+          }
+          invalidateFeesCache()
+          await load()
+          setReceipt({
+            student,
+            month: schoolMonths[index]?.label || '',
+            monthKey: month,
+            catalog,
+            total: amount,
+            lines: [{ name: paidBefore > 0 ? `${lineName} — reste du mois` : lineName, amount }],
+            remaining: Math.max(0, dueAmount - total),
+          })
+          setSelected(null)
+        }
+
+        if (forfait.partial) {
+          // Une avance est déjà versée : on encaisse tout ou partie du reste.
+          const amount = enteredAmount(blockAmount, forfait.remaining)
+          if (!(amount > 0)) throw new Error('Saisissez la somme reçue.')
+          if (amount > forfait.remaining) {
+            throw new Error(`Il ne reste que ${forfait.remaining.toLocaleString('fr-FR')} DH à payer sur ce mois.`)
+          }
+          await recordForfaitPayment(amount, forfait.dueAmount, forfait.paidAmount)
+          return
+        }
+
+        const amount = enteredAmount(blockAmount, monthly)
+        if (amount < monthly && blockMode === 'advance') {
+          if (!(amount > 0)) throw new Error('Saisissez la somme reçue.')
+          await recordForfaitPayment(amount, monthly, 0)
+          return
+        }
+
+        // Forfait réglé en une fois, au montant saisi (le forfait habituel par
+        // défaut, ou un prix réduit pour ce mois : demi-mois, remise).
         const { error: err } = await supabase
           .from('student_payments')
           .upsert(
@@ -1170,14 +1277,13 @@ export default function FeesPage() {
         invalidateFeesCache()
         // Recharge : la caisse du jour doit inclure ce paiement tout de suite.
         await load()
-        const [line] = studentLineItems(student, catalog)
         setReceipt({
           student,
           month: schoolMonths[index]?.label || '',
           monthKey: month,
           catalog,
           total: amount,
-          lines: [{ name: line?.name || 'Forfait', amount }],
+          lines: [{ name: lineName, amount }],
         })
         setSelected(null)
         return
@@ -1357,6 +1463,37 @@ export default function FeesPage() {
     if (!selected || saving) return
     const { student, index } = selected
     const month = monthDate(index, Number(schoolYearStart))
+    const forfait = monthForfait(student, index)
+    if (forfait.rows.length > 0 && !monthCoverage(student, index).block) {
+      // Forfait versé en plusieurs fois (avance, puis le reste) : on annule
+      // tous les versements du mois, chacun retiré de la caisse de SON jour.
+      if (!cancel) return
+      const label = schoolMonths[index]?.label || ''
+      const pastDays = [...new Set(forfait.rows.map((row) => normalizeDateKey(row.paid_at)))]
+        .filter((day) => day && day !== currentDayKey)
+        .sort()
+      let message = `Annuler les versements de ${label} (${forfait.paidAmount.toLocaleString('fr-FR')} DH) pour ${student.name} ?`
+      if (pastDays.length > 0) {
+        message += `\n\nAttention : la caisse ${pastDays.length > 1 ? 'des' : 'du'} ${pastDays.map((day) => formatFrenchDate(day)).join(', ')} sera modifiée.`
+      }
+      if (!window.confirm(message)) return
+      setSaving(true)
+      setError('')
+      try {
+        await writeSubjectPaymentChanges({ deletes: forfait.rows.map((row) => row.id) })
+        const { error: err } = await supabase.from('student_payments').delete().eq('student_id', student.id).eq('month', month)
+        if (err) throw err
+        invalidateFeesCache()
+        await load()
+        setSelected(null)
+      } catch (err) {
+        console.error(err)
+        setError(err.message)
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
     const payment = monthPaymentOf(student, index)
     if (!payment) return
     const previous = toNumber(payment.amount)
@@ -1402,9 +1539,34 @@ export default function FeesPage() {
       // payées, et un éventuel bloc déjà reçu, ne sont pas touchés).
       const newSubjectRows = []
       const summaryRows = []
+      // Forfait complété (avance déjà versée) : le reçu porte le reste encaissé.
+      const forfaitRestByIndex = {}
       for (const index of selectedMonths) {
         const month = monthDate(index, Number(schoolYearStart))
         const coverage = isSegmentedPayment(student) ? monthCoverage(student, index) : null
+        // Forfait dont une avance est déjà versée : seul le reste est encaissé.
+        const forfait = coverage ? null : monthForfait(student, index)
+        if (forfait?.partial) {
+          forfaitRestByIndex[index] = forfait.remaining
+          newSubjectRows.push({
+            student_id: student.id,
+            subject_id: null,
+            month,
+            amount: forfait.remaining,
+            due_amount: forfait.dueAmount,
+            paid_at: nowIso,
+            paid_by: user?.id || null,
+          })
+          summaryRows.push({
+            student_id: student.id,
+            month,
+            amount: forfait.dueAmount,
+            status: 'paid',
+            paid_at: nowIso,
+            paid_by: user?.id || null,
+          })
+          continue
+        }
         if (!coverage || (coverage.rows.length === 0 && !coverage.block)) {
           summaryRows.push({
             student_id: student.id,
@@ -1450,11 +1612,17 @@ export default function FeesPage() {
       }
       await load()
       invalidateFeesCache()
-      const generatedReceipts = selectedMonths.map((index) => ({
-        student: { ...student, du_mois: student.du_mois || 0 },
-        month: schoolMonths[index]?.label || '',
-        monthKey: monthDate(index, Number(schoolYearStart)),
-      }))
+      const generatedReceipts = selectedMonths.map((index) => {
+        const receiptBase = {
+          student: { ...student, du_mois: student.du_mois || 0 },
+          month: schoolMonths[index]?.label || '',
+          monthKey: monthDate(index, Number(schoolYearStart)),
+        }
+        const rest = forfaitRestByIndex[index]
+        if (rest == null) return receiptBase
+        const [line] = studentLineItems(student, catalog)
+        return { ...receiptBase, total: rest, lines: [{ name: `${line?.name || 'Forfait'} — reste du mois`, amount: rest }] }
+      })
       setAdvance(null)
       setAdvanceReceipts(generatedReceipts)
     } catch (err) {
@@ -1809,11 +1977,17 @@ export default function FeesPage() {
                       const status = stateOf(student, index)
                       const disabled = status === 'inactive' || status === 'disabled'
                       if (!isSegmentedPayment(student)) {
+                        // Orange : une avance a été versée sur le forfait, il reste à payer.
+                        const forfait = disabled ? null : monthForfait(student, index)
+                        const dotStatus = forfait?.partial ? 'partial' : status
                         return (
                           <td key={index}>
                             <button
-                              aria-label={`${month.label} : ${status}`}
-                              className={`payment-dot ${status}`}
+                              aria-label={`${month.label} : ${dotStatus}`}
+                              title={forfait?.partial
+                                ? `Avance ${forfait.paidAmount.toLocaleString('fr-FR')} DH, reste ${forfait.remaining.toLocaleString('fr-FR')} DH`
+                                : undefined}
+                              className={`payment-dot ${dotStatus}`}
                               disabled={disabled}
                               onClick={() => openPayment(student, index)}
                             />
@@ -2107,7 +2281,22 @@ export default function FeesPage() {
               </>
             ) : (
               <>
-                {stateOf(selected.student, selected.index) === 'paid' ? (
+                {stateOf(selected.student, selected.index) === 'paid' && selectedForfaitInstallments ? (
+                  // Forfait réglé en plusieurs versements : on peut les annuler
+                  // (chacun sort de la caisse de son jour), puis ressaisir.
+                  <div className="payment-amount">
+                    <span>Montant payé</span>
+                    <strong>{selectedForfait.paidAmount.toLocaleString('fr-FR')} DH</strong>
+                    <small>Versements : {selectedForfaitLabel}</small>
+                    <div className="payment-correction">
+                      <div className="payment-correction-actions">
+                        <button type="button" className="danger" disabled={saving} onClick={() => correctBlockPayment(true)}>
+                          Annuler ces versements
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : stateOf(selected.student, selected.index) === 'paid' ? (
                   <div className="payment-amount">
                     <span>Montant payé</span>
                     <strong>{monthBlockAmount(selected.student, selected.index).toLocaleString('fr-FR')} DH</strong>
@@ -2152,15 +2341,32 @@ export default function FeesPage() {
                       </div>
                     </div>
                   </div>
+                ) : selectedForfait?.partial ? (
+                  // Avance déjà versée sur le forfait : on encaisse le reste.
+                  <div className="payment-amount">
+                    <span>Somme reçue aujourd'hui</span>
+                    <span className="payment-amount-field payment-amount-field--block">
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        inputMode="decimal"
+                        aria-label="Somme reçue aujourd'hui"
+                        value={blockAmount}
+                        onChange={(event) => setBlockAmount(event.target.value)}
+                      />
+                      <b>DH</b>
+                    </span>
+                    <small className="payment-partial-hint">
+                      Avance déjà reçue : {selectedForfaitLabel} — reste {selectedForfait.remaining.toLocaleString('fr-FR')} DH
+                      sur un forfait de {selectedForfait.dueAmount.toLocaleString('fr-FR')} DH
+                    </small>
+                  </div>
                 ) : (
                   <div className="payment-amount">
                     <span>Montant à encaisser ce mois-ci</span>
                     <span className="payment-amount-field payment-amount-field--block">
-                      <button
-                        type="button"
-                        title="Demi-mois : la moitié du forfait"
-                        onClick={() => setBlockAmount(String(Math.round((selected.student.du_mois || 0) / 2)))}
-                      >
+                      <button type="button" title="Demi-mois : la moitié du forfait" onClick={setHalfForfait}>
                         ½
                       </button>
                       <input
@@ -2176,6 +2382,33 @@ export default function FeesPage() {
                     </span>
                     {enteredAmount(blockAmount, selected.student.du_mois || 0) !== (selected.student.du_mois || 0) && (
                       <small>Forfait habituel : {(selected.student.du_mois || 0).toLocaleString('fr-FR')} DH</small>
+                    )}
+                    {enteredAmount(blockAmount, selected.student.du_mois || 0) < (selected.student.du_mois || 0) && (
+                      // Moins que le forfait : une avance (le reste est dû, le
+                      // mois reste orange et passe en retard après l'échéance)
+                      // ou un prix réduit pour ce mois (demi-mois, remise).
+                      <div className="forfait-mode">
+                        <label>
+                          <input
+                            type="radio"
+                            name="forfait-mode"
+                            checked={blockMode === 'advance'}
+                            onChange={() => setBlockMode('advance')}
+                          />
+                          Avance — il restera{' '}
+                          {((selected.student.du_mois || 0) - enteredAmount(blockAmount, selected.student.du_mois || 0)).toLocaleString('fr-FR')} DH
+                          à payer
+                        </label>
+                        <label>
+                          <input
+                            type="radio"
+                            name="forfait-mode"
+                            checked={blockMode === 'reduced'}
+                            onChange={() => setBlockMode('reduced')}
+                          />
+                          Prix réduit pour ce mois (demi-mois, remise) — mois réglé
+                        </label>
+                      </div>
                     )}
                   </div>
                 )}
@@ -2193,9 +2426,32 @@ export default function FeesPage() {
                     </button>
                   </>
                 ) : (
-                  <button className="validate-button" disabled={saving} onClick={handleValidate}>
-                    {saving ? 'Enregistrement...' : 'Valider le paiement'}
-                  </button>
+                  <>
+                    {selectedForfait?.partial && (
+                      <div className="payment-month-remaining">
+                        Reste à payer sur {schoolMonths[selected.index]?.label} : {selectedForfait.remaining.toLocaleString('fr-FR')} DH
+                      </div>
+                    )}
+                    <button className="validate-button" disabled={saving} onClick={handleValidate}>
+                      {saving ? 'Enregistrement...' : 'Valider le paiement'}
+                    </button>
+                    {selectedForfait?.partial && (
+                      <>
+                        <button
+                          className="receipt-button"
+                          onClick={() => {
+                            setReceipt(receiptFor(selected.student, selected.index))
+                            setSelected(null)
+                          }}
+                        >
+                          <Printer size={18} /> &nbsp; Imprimer le reçu de l'avance
+                        </button>
+                        <button type="button" className="receipt-button danger" disabled={saving} onClick={() => correctBlockPayment(true)}>
+                          Annuler l'avance
+                        </button>
+                      </>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -2388,7 +2644,9 @@ export default function FeesPage() {
           amountOf={(index) => {
             // Mois sans aucun versement : payé en bloc au dû mensuel (validateAdvance).
             const coverage = isSegmentedPayment(advance) ? monthCoverage(advance, index) : null
-            if (!coverage || (coverage.rows.length === 0 && !coverage.block)) return toNumber(advance.du_mois)
+            // Forfait avec une avance : le reste seulement.
+            if (!coverage) return monthForfait(advance, index).remaining
+            if (coverage.rows.length === 0 && !coverage.block) return toNumber(advance.du_mois)
             return monthRemainingAsOf(advance, monthDate(index, Number(schoolYearStart)), null) || 0
           }}
           close={() => setAdvance(null)}

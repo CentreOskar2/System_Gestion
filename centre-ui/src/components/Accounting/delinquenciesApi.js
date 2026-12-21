@@ -76,9 +76,19 @@ export function computeOverdueMonths(student, fees, today = new Date(), schoolYe
     if (!dueDate) continue
 
     if (balance.unpaid.length === 0) {
-      // Forfait (ou élève sans matière propre) : le mois entier.
+      // Forfait (ou élève sans matière propre) : le mois entier, ou ce qui
+      // reste après une avance (200 DH versés sur un forfait de 400 DH).
       if (isLate(dueDate)) {
-        overdue.push({ month, dueDate, amount: balance.remaining, subjects: [], subjectLabels: [], partial: false, kind: 'tuition' })
+        const advance = Boolean(balance.forfait?.partial)
+        overdue.push({
+          month,
+          dueDate,
+          amount: balance.remaining,
+          subjects: advance ? ['Forfait'] : [],
+          subjectLabels: advance ? [`Forfait (reste ${balance.remaining.toLocaleString('fr-FR')} DH)`] : [],
+          partial: false,
+          kind: 'tuition',
+        })
       }
       continue
     }

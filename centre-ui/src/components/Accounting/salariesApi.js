@@ -249,9 +249,22 @@ async function fetchPaymentsIndex(subscriptions) {
   const subjectPaid = {}
   // Une matière payée en plusieurs fois (avance puis solde) a plusieurs lignes.
   const rowsByStudentMonth = {}
+  // Forfait réglé en plusieurs versements (lignes sans matière, migration 048) :
+  // tant que le mois n'est pas complet, il compte pour ce qui a été reçu.
+  const forfaitPaid = {}
   for (const row of subjectRes.data || []) {
-    const key = `${row.student_id}:${row.subject_id}:${monthOf(row.month)}`
-    subjectPaid[key] = (subjectPaid[key] || 0) + (Number(row.amount) || 0)
+    if (row.subject_id) continue
+    const key = `${row.student_id}:${monthOf(row.month)}`
+    forfaitPaid[key] = (forfaitPaid[key] || 0) + (Number(row.amount) || 0)
+  }
+  for (const [key, amount] of Object.entries(forfaitPaid)) {
+    if (monthPaid[key] === undefined) monthPaid[key] = amount
+  }
+  for (const row of subjectRes.data || []) {
+    if (row.subject_id) {
+      const key = `${row.student_id}:${row.subject_id}:${monthOf(row.month)}`
+      subjectPaid[key] = (subjectPaid[key] || 0) + (Number(row.amount) || 0)
+    }
     const monthKey = `${row.student_id}:${monthOf(row.month)}`
     if (!rowsByStudentMonth[monthKey]) rowsByStudentMonth[monthKey] = []
     rowsByStudentMonth[monthKey].push(row)
