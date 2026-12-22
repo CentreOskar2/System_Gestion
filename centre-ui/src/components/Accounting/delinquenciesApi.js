@@ -236,26 +236,32 @@ export function arabicDays(count) {
 // Modèle du rappel de paiement : le retard s'y donne en JOURS ({jours}), plus
 // en mois. Un modèle enregistré avant porte encore {mois} (« لشهر {mois} ») :
 // il est converti, pour que le message envoyé donne bien le nombre de jours.
+// Le montant n'apparaît plus dans le rappel (décision du centre, 12/2026) :
+// la phrase qui porte {montant_du} est retirée des modèles déjà enregistrés,
+// qu'elle soit sur sa propre ligne (« المبلغ المستحق: {montant_du}. ») ou
+// entre parenthèses dans une phrase.
 export function reminderTemplateWithDays(content) {
   return String(content || '')
     .replace(/لشهر\s*\{mois\}/g, 'المتأخرة منذ {jours}')
     .replace(/\{mois\}/g, '{jours}')
+    .replace(/\s*\([^()\n]*\{montant_du\}[^()\n]*\)/g, '')
+    .replace(/^[^\n]*\{montant_du\}[^\n]*(\n|$)/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export function buildReminderMessage(debtor, template, centerName) {
   const name = debtor.name
   const days = arabicDays(debtor.days)
-  const amount = `${debtor.debt.toLocaleString('fr-FR')} DH`
   if (template?.content) {
     return reminderTemplateWithDays(template.content)
       .replace(/\{nom_eleve\}/g, name)
-      .replace(/\{montant_du\}/g, amount)
       .replace(/\{jours\}/g, days)
       .replace(/\{succursale\}/g, centerName || 'Centre Oskar')
   }
   return (
     `مرحباً، نذكركم أن تسوية مصاريف الدراسة للتلميذ(ة) ${name} ` +
-    `متأخرة منذ ${days} (المبلغ الإجمالي: ${amount}). نرجو القيام بالتسوية في أقرب وقت.`
+    `متأخرة منذ ${days}. نرجو القيام بالتسوية في أقرب وقت.`
   )
 }
 

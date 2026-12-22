@@ -34,7 +34,7 @@ const authCheckClient = SUPABASE_URL && SUPABASE_ANON_KEY
   : null
 
 // {jours} : durée du retard, en jours (« 12 يوماً »).
-const textDefault = 'مرحباً، هذا تذكير من مركز أوسكار بخصوص مصاريف الدراسة للتلميذ(ة) {nom_eleve}، المتأخرة منذ {jours}.\n\nالمبلغ المستحق: {montant_du}.\n\nنرجو منكم تسوية الوضع في أقرب وقت ممكن.\n— مركز أوسكار'
+const textDefault = 'مرحباً، هذا تذكير من مركز أوسكار بخصوص مصاريف الدراسة للتلميذ(ة) {nom_eleve}، المتأخرة منذ {jours}.\n\nنرجو منكم تسوية الوضع في أقرب وقت ممكن.\n— مركز أوسكار'
 const salaryDefault = 'مرحباً {nom_prof},\n\nإليك كشف راتبك لشهر {mois}: {montant} درهم.\n\nشكراً على التزامك.\n— مركز أوسكار'
 
 const Trash = () => <svg viewBox="0 0 24 24"><path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-.9 13a2 2 0 0 1-2 1.9H7.9a2 2 0 0 1-2-1.9L5 6" /><path d="M10 11v6M14 11v6" /></svg>
@@ -1332,7 +1332,7 @@ export default function Settings() {
             <TemplateEditor
               label="Rappel de paiement"
               value={templateDrafts.payment_reminder}
-              placeholders={['{nom_eleve}', '{montant_du}', '{jours}', '{succursale}']}
+              placeholders={['{nom_eleve}', '{jours}', '{succursale}']}
               onChange={(v) => setTemplateDrafts((d) => ({ ...d, payment_reminder: v }))}
               saving={templateSaving === 'payment_reminder'}
               onSave={() => saveTemplate('payment_reminder')}
