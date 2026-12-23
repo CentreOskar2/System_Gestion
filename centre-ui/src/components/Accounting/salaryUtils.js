@@ -58,3 +58,57 @@ export function calculateSalary(teacher, groups) {
 export function netToPay(teacher) {
   return (Number(teacher?.amount) || 0) - (Number(teacher?.advancesTotal) || 0)
 }
+
+// Colonne absente tant que la migration 049 n'a pas été passée : Postgres
+// répond 42703 en lecture, PostgREST PGRST204 en écriture.
+export function isMissingColumn(error, column) {
+  return Boolean(error) && ['42703', 'PGRST204'].includes(error.code) && String(error.message || '').includes(column)
+}
+
+const monthOf = (value) => String(value || '').slice(0, 7)
+
+/* Mois où un professeur a sa place dans la paie : de son embauche à son départ.
+ *
+ * `salaryRows` : les lignes de teacher_salaries (teacher_id, month, status).
+ * Un mois déjà validé reste toujours visible, quelles que soient les dates.
+ * Un professeur inactif sans date de départ (désactivé avant la migration 049)
+ * est gardé jusqu'à son dernier salaire connu.
+ */
+export function employmentChecker(salaryRows) {
+  const paid = new Set()
+  const lastMonth = {}
+  for (const row of salaryRows || []) {
+    const key = monthOf(row.month)
+    if (row.status === 'paid') paid.add(`${row.teacher_id}:${key}`)
+    if (key > (lastMonth[row.teacher_id] || '')) lastMonth[row.teacher_id] = key
+  }
+  return (teacher, month) => {
+    const key = monthOf(month)
+    if (paid.has(`${teacher.id}:${key}`)) return true
+    const hired = monthOf(teacher.hire_date)
+    if (hired && key < hired) return false
+    if (teacher.status === 'active') return true
+    return key <= (monthOf(teacher.departure_date) || lastMonth[teacher.id] || '')
+  }
+}
+
+// Copie du bulletin enregistrée à la validation (teacher_salaries.details).
+export function salarySnapshotOf(teacher) {
+  const {
+    name, paymentType, type, fixed_salary, remuneration_amount, cycle_rates,
+    cycles, levels, groups, amount, primeTotal, advances, advancesTotal,
+  } = teacher
+  return {
+    name, paymentType, type, fixed_salary, remuneration_amount, cycle_rates,
+    cycles, levels, groups, amount, primeTotal, advances, advancesTotal,
+  }
+}
+
+// Avertissement du bulletin quand son détail ne retombe pas sur le montant
+// validé ; vide sinon.
+export function salaryDetailNote(teacher) {
+  if (!teacher.validated || teacher.detailAmount === teacher.amount) return ''
+  return teacher.archived
+    ? 'Le montant de ce salaire a été corrigé à la main après la validation : il fait foi, le détail est celui du jour de la validation.'
+    : "Salaire validé avant l'archivage des bulletins : le montant validé fait foi, le détail est recalculé avec les données actuelles."
+}

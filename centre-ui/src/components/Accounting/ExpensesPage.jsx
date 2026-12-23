@@ -31,8 +31,8 @@ const TABS = [
   { key: 'salaires', label: 'Salaires' },
 ]
 
-// Onglet Avances : les avances et la liste des professeurs actifs (pour le
-// formulaire). Ne lève jamais : une erreur est rendue dans `error`.
+// Onglet Avances : les avances et la liste des professeurs (le formulaire ne
+// propose que les actifs). Ne lève jamais : une erreur est rendue dans `error`.
 async function fetchAdvancesData() {
   try {
     const [{ advances, missingTable }, teachersRes] = await Promise.all([
@@ -40,9 +40,9 @@ async function fetchAdvancesData() {
       supabase.from('teachers').select('id, first_name, last_name, status').order('last_name'),
     ])
     if (teachersRes.error) throw new Error(teachersRes.error.message)
+    // Les professeurs partis gardent leur nom sur leurs anciennes avances.
     const teachers = (teachersRes.data || [])
-      .filter((t) => t.status === 'active')
-      .map((t) => ({ id: t.id, name: `${t.first_name} ${t.last_name}`.trim() }))
+      .map((t) => ({ id: t.id, name: `${t.first_name} ${t.last_name}`.trim(), active: t.status === 'active' }))
     return { advances, missingTable, teachers, error: null }
   } catch (err) {
     return { advances: [], missingTable: false, teachers: [], error: err.message }
@@ -130,16 +130,17 @@ export default function ExpensesPage() {
     if (branchFilter) {
       recurringQuery = recurringQuery.eq('branch_id', branchFilter)
     }
-    const [branchesRes, expensesRes, recurringRes, refunds] = await Promise.all([
+    const [branchesRes, expensesRes, recurringRes, paidSalariesRes, refunds] = await Promise.all([
       supabase.from('branches').select('id, name').order('name'),
       fetchAllRows(expensesQuery),
       recurringQuery,
+      fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month').eq('status', 'paid').order('teacher_id').order('month')),
       fetchRegistrationFeeRefunds().catch((refundError) => {
         console.error(refundError)
         return []
       }),
     ])
-    const loadError = [branchesRes.error, expensesRes.error, recurringRes.error].find(Boolean)
+    const loadError = [branchesRes.error, expensesRes.error, recurringRes.error, paidSalariesRes.error].find(Boolean)
     if (loadError) {
       setError(`Impossible de charger les charges : ${loadError.message}`)
       setLoading(false)
@@ -180,7 +181,8 @@ export default function ExpensesPage() {
     }))
 
     setValidatedSalaryKeys(
-      new Set(persisted.filter((e) => e.isSalary).map((e) => `${e.teacher_id}:${String(e.month).slice(0, 10)}`))
+      // Lu dans teacher_salaries : les charges, elles, sont filtrées par succursale.
+      new Set((paidSalariesRes.data || []).map((s) => `${s.teacher_id}:${String(s.month).slice(0, 10)}`))
     )
 
     if (canSeeAdvances) {
@@ -202,7 +204,7 @@ export default function ExpensesPage() {
           rows.filter((e) => e.teacher_id && e.month === salaryMonth).map((e) => e.teacher_id)
         )
         pending = teachers
-          .filter((t) => !alreadyValidated.has(t.id) && t.amount > 0)
+          .filter((t) => !t.validated && !alreadyValidated.has(t.id) && t.amount > 0)
           .map((t) => ({
             id: `auto-${t.id}`,
             title: `Salaire ${t.paymentType === 'fixe' ? 'fixe' : 'pourcentage'} – ${t.name}`,
@@ -297,7 +299,11 @@ export default function ExpensesPage() {
     setSaving(true)
     setError(null)
     const isAuto = form.type === 'Auto'
-    const monthKey = `${form.charge_date.slice(0, 7)}-01`
+    // Un salaire garde son mois de paie : celui d'octobre, validé en novembre,
+    // porte une date de novembre et écrasait sinon le bulletin de novembre.
+    const monthKey = form.teacher_id && form.month
+      ? String(form.month).slice(0, 10)
+      : `${form.charge_date.slice(0, 7)}-01`
     const basePayload = {
       title: form.title.trim(),
       amount: Number(form.amount),

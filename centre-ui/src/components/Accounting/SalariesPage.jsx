@@ -12,7 +12,7 @@ import { useBranch } from '../../context/BranchContext'
 import { reserveWhatsAppWindow, waPhoneNumber, WHATSAPP_BLOCKED_MESSAGE } from './delinquenciesApi'
 import { calendarMonthOptions, currentMonthKey, formatShortDate, monthLabelOf, schoolYearOptions } from './monthUtils'
 import { fetchTeacherSalaries } from './salariesApi'
-import { fixedSalaryOf, netToPay } from './salaryUtils'
+import { fixedSalaryOf, isMissingColumn, netToPay, salaryDetailNote, salarySnapshotOf } from './salaryUtils'
 import './SalariesPage.css'
 
 // Total réellement facturé au groupe. `revenue` est la somme des prix payés par
@@ -82,6 +82,7 @@ function Journal({ teacher, monthLabel, close }) {
   // Le salaire calculé, prime comprise — comme le bulletin PDF. Pour un
   // professeur au fixe, ce n'était pas son salaire mais le total des groupes.
   const totalSalary = teacher.amount
+  const detailNote = salaryDetailNote(teacher)
 
   const downloadPdf = async () => {
     setIsExporting(true)
@@ -108,6 +109,8 @@ function Journal({ teacher, monthLabel, close }) {
           </span>
           <em className={percentage ? 'percentage' : 'fixed'}>{teacher.type}</em>
         </div>
+
+        {detailNote && <p className="journal-note">{detailNote}</p>}
 
         {teacher.groups.length > 0 ? (
           teacher.groups.map((group, index) => (
@@ -254,6 +257,8 @@ export default function SalariesPage() {
   const [selectedYear, setSelectedYear] = useState(() => initialPeriod.slice(0, 4))
   const [notice, setNotice] = useState(null)
   const [query, setQuery] = useState('')
+  const [missingDetails, setMissingDetails] = useState(false)
+  const [reload, setReload] = useState(0)
   const monthOptions = useMemo(() => calendarMonthOptions(), [])
   const yearOptions = useMemo(() => schoolYearOptions(), [])
 
@@ -268,8 +273,9 @@ export default function SalariesPage() {
     async function load() {
       setLoading(true)
       try {
-        const { teachers: rows } = await fetchTeacherSalaries({ month })
+        const { teachers: rows, missingDetails: missing } = await fetchTeacherSalaries({ month })
         if (cancelled) return
+        setMissingDetails(missing)
         setTeachers(rows)
         setValidated(rows.filter((t) => t.validated).map((t) => `${t.id}:${month}`))
       } catch (err) {
@@ -284,7 +290,7 @@ export default function SalariesPage() {
     }
     load()
     return () => { cancelled = true }
-  }, [month, branchFilter])
+  }, [month, branchFilter, reload])
 
   const validateSalary = async (teacher) => {
     const key = `${teacher.id}:${month}`
@@ -297,6 +303,22 @@ export default function SalariesPage() {
     const whatsapp = link ? reserveWhatsAppWindow() : null
     let insertedExpenseId
     try {
+      // Validé entre-temps depuis un autre poste ou onglet : un bulletin validé
+      // ne se réécrit pas, et la charge serait comptée deux fois.
+      const currentRes = await supabase
+        .from('teacher_salaries')
+        .select('status')
+        .eq('teacher_id', teacher.id)
+        .eq('month', month)
+        .maybeSingle()
+      if (currentRes.error) throw new Error(currentRes.error.message)
+      if (currentRes.data?.status === 'paid') {
+        whatsapp?.cancel()
+        setNotice(`Le salaire de ${teacher.name} (${monthLabel}) était déjà validé : le bulletin enregistré est conservé.`)
+        setReload((count) => count + 1)
+        return
+      }
+
       const expenseRes = await supabase
         .from('expenses')
         .insert({
@@ -313,10 +335,12 @@ export default function SalariesPage() {
       if (expenseRes.error) throw new Error(expenseRes.error.message)
       insertedExpenseId = expenseRes.data?.id
 
-      const salaryRes = await supabase.from('teacher_salaries').upsert(
-        { teacher_id: teacher.id, month, amount: teacher.amount, status: 'paid' },
-        { onConflict: 'teacher_id,month' }
-      )
+      // Le bulletin complet est archivé avec le montant : plus aucune
+      // modification (élèves, taux, groupes) ne le changera ensuite.
+      const salaryRow = { teacher_id: teacher.id, month, amount: teacher.amount, status: 'paid' }
+      const saveSalary = (row) => supabase.from('teacher_salaries').upsert(row, { onConflict: 'teacher_id,month' })
+      let salaryRes = await saveSalary({ ...salaryRow, details: salarySnapshotOf(teacher) })
+      if (isMissingColumn(salaryRes.error, 'details')) salaryRes = await saveSalary(salaryRow)
       if (salaryRes.error) {
         if (insertedExpenseId) {
           await supabase.from('expenses').delete().eq('id', insertedExpenseId)
@@ -415,6 +439,12 @@ export default function SalariesPage() {
             {notice}
           </p>
         )}
+        {missingDetails && (
+          <p style={{ margin: '0 0 16px', padding: '10px 14px', background: '#fff0d8', color: '#6d4300', borderRadius: 8 }}>
+            Le détail des bulletins validés n'est pas encore archivé : exécutez la migration
+            <b> supabase/migrations/049_bulletins_figes_et_depart_profs.sql</b> dans l'éditeur SQL de Supabase, puis rechargez la page.
+          </p>
+        )}
         <section className="salary-table-wrap">
           <table className="salary-table">
             <thead>
@@ -436,7 +466,7 @@ export default function SalariesPage() {
                 </tr>
               ) : teachers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="salary-empty">Aucun professeur actif.</td>
+                  <td colSpan={8} className="salary-empty">Aucun professeur en poste ce mois-là.</td>
                 </tr>
               ) : shownTeachers.length === 0 ? (
                 <tr>
@@ -451,7 +481,12 @@ export default function SalariesPage() {
                       <td>
                         <div className="salary-person">
                           <i>{initials(teacher.name)}</i>
-                          <b>{teacher.name}</b>
+                          <span>
+                            <b>{teacher.name}</b>
+                            {teacher.departureDate && (
+                              <small className="salary-departure">Parti(e) le {formatShortDate(teacher.departureDate)}</small>
+                            )}
+                          </span>
                         </div>
                       </td>
                       <td>

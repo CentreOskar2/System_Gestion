@@ -1,7 +1,7 @@
 import { supabase } from '../../supabaseClient'
 import { fetchAllRows } from '../../utils/fetchAllRows'
 import { isEnrolledInMonth } from './monthUtils'
-import { calculateSalary, formationRateKey, groupPrimeOf, primeCycleIdsOf } from './salaryUtils'
+import { calculateSalary, employmentChecker, formationRateKey, groupPrimeOf, isMissingColumn, primeCycleIdsOf } from './salaryUtils'
 import { DEFAULT_TEACHER_PRIME, fetchAppSettings } from '../../appSettings'
 import { fetchTeacherAdvances, indexAdvances } from './advancesApi'
 import { isBlockPayment } from './feesApi'
@@ -23,7 +23,9 @@ export async function fetchSalaryContext() {
   // Un professeur n'appartient a aucune succursale : il enseigne dans plusieurs
   // cycles et dans plusieurs succursales. On charge donc toujours tout le corps
   // enseignant, et `branchId` ne sert plus qu'aux ecrans appelants.
-  const teachersQuery = supabase.from('teachers').select('*').eq('status', 'active').order('last_name')
+  // Inactifs compris : un professeur parti garde ses bulletins sur les mois où
+  // il a travaillé (voir employmentChecker, appliqué mois par mois).
+  const teachersQuery = supabase.from('teachers').select('*').order('last_name')
   const groupsQuery = supabase.from('groups').select('id, name, subject_id, level_id, branch_id, formation_level_id')
 
   const [teachersRes, cyclesRes, levelsRes, branchesRes, subjectsRes, groupsRes, tgRes, tgnRes, studentSubjectsRes, subscriptionsRes, groupStudentsRes, studentsRes, salaryRes, tariffsRes] = await Promise.all([
@@ -42,7 +44,7 @@ export async function fetchSalaryContext() {
     fetchAllRows(() => supabase.from('student_subscriptions').select('student_id, group_id, subject_id, monthly_price, started_at').order('id')),
     fetchAllRows(() => supabase.from('group_students').select('group_id, student_id').order('student_id').order('group_id')),
     fetchAllRows(() => supabase.from('students').select('id, first_name, last_name, status, registration_date, created_at, branch_id').order('id')),
-    fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month, amount').eq('status', 'paid').order('teacher_id').order('month')),
+    fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month, amount, status').order('teacher_id').order('month')),
     supabase.from('tariffs').select('level_id, subject_id, price'),
   ])
 
@@ -144,6 +146,7 @@ export async function fetchSalaryContext() {
   // clôturé, même si les inscriptions ont bougé depuis.
   const validatedByMonth = {}
   for (const row of salaryRes.data || []) {
+    if (row.status !== 'paid') continue
     const key = String(row.month).slice(0, 7)
     if (!validatedByMonth[key]) validatedByMonth[key] = {}
     validatedByMonth[key][row.teacher_id] = Number(row.amount) || 0
@@ -188,6 +191,7 @@ export async function fetchSalaryContext() {
 
   return {
     teacherRows: teachersRes.data || [],
+    isEmployedInMonth: employmentChecker(salaryRes.data),
     studentSubjectRows: studentSubjectsRes.data || [],
     priceByStudentGroupSubject,
     priceByStudentSubject,
@@ -338,10 +342,11 @@ function paidAmountFor(paymentsIndex, { studentId, groupId, subjectId, isFormati
 // Rejoue le contexte sur un mois donné. Retourne, par professeur, le détail des
 // groupes, le montant calculé, et le montant qui fait foi pour ce mois
 // (`effectiveAmount`) : le montant figé si la paie a été validée, le calcul en
-// cours sinon.
-export function computeTeacherSalaries(context, month) {
+// cours sinon. `snapshots` : bulletins archivés à la validation, par professeur
+// (voir fetchSalarySnapshots) ; ils remplacent le détail recalculé.
+export function computeTeacherSalaries(context, month, snapshots = {}) {
   const {
-    teacherRows, studentSubjectRows, groupStudentRows,
+    teacherRows, isEmployedInMonth, studentSubjectRows, groupStudentRows,
     priceByStudentGroupSubject, priceByStudentSubject, validatedByMonth,
     cycleMap, levelMap, levelById, branchMap, subjectMap, groupById,
     studentMap, studentRowById, isPackageGroup, priceForGroup, assignmentsByTeacher,
@@ -425,7 +430,7 @@ export function computeTeacherSalaries(context, month) {
     }
   }
 
-  const teachers = teacherRows.map((t) => {
+  const teachers = teacherRows.filter((t) => isEmployedInMonth(t, month)).map((t) => {
     const cycleIds = t.cycle_ids || []
     const groups = (assignmentsByTeacher[t.id] || [])
       .map((assignment) => {
@@ -498,6 +503,7 @@ export function computeTeacherSalaries(context, month) {
       groups
     )
     const effectiveAmount = validated ? validatedAmountByTeacher[t.id] : computed
+    const snapshot = validated ? snapshots[t.id] : null
     return {
       id: t.id,
       name: `${t.first_name} ${t.last_name}`.trim(),
@@ -511,14 +517,22 @@ export function computeTeacherSalaries(context, month) {
       cycles: cycleIds.map((id) => cycleMap[id]).filter(Boolean),
       levels,
       groups,
-      validated,
-      amount: computed,
-      effectiveAmount,
+      departureDate: t.status === 'active' ? '' : t.departure_date || '',
       primeTotal: groups.reduce((sum, group) => sum + (group.prime || 0), 0),
       // Avances versées sur le salaire de ce mois : déduites du net à verser
       // (voir netToPay dans salaryUtils).
       advances: monthAdvances,
       advancesTotal,
+      // Bulletin validé : groupes, élèves, taux et avances du jour de la
+      // validation, à la place du calcul d'aujourd'hui.
+      ...(snapshot || {}),
+      validated,
+      archived: Boolean(snapshot),
+      // Le montant validé fait toujours foi. `detailAmount` est le total du
+      // détail affiché, pour signaler un écart (voir salaryDetailNote).
+      amount: effectiveAmount,
+      effectiveAmount,
+      detailAmount: snapshot ? snapshot.amount : computed,
     }
   })
 
@@ -530,8 +544,25 @@ export function computeTeacherSalaries(context, month) {
   }
 }
 
+// Bulletins archivés d'un mois. Lus à part et pour un seul mois : ils portent la
+// liste des élèves de chaque groupe, trop lourde pour les écrans qui couvrent
+// l'année entière et n'ont besoin que des montants.
+async function fetchSalarySnapshots(month) {
+  const { data, error } = await supabase
+    .from('teacher_salaries')
+    .select('teacher_id, details')
+    .eq('month', month)
+    .eq('status', 'paid')
+  if (isMissingColumn(error, 'details')) return { snapshots: {}, missingDetails: true }
+  if (error) throw new Error(error.message)
+  return {
+    snapshots: Object.fromEntries((data || []).filter((row) => row.details).map((row) => [row.teacher_id, row.details])),
+    missingDetails: false,
+  }
+}
+
 // Raccourci pour les écrans qui n'ont besoin que d'un mois.
 export async function fetchTeacherSalaries({ month }) {
-  const context = await fetchSalaryContext()
-  return computeTeacherSalaries(context, month)
+  const [context, { snapshots, missingDetails }] = await Promise.all([fetchSalaryContext(), fetchSalarySnapshots(month)])
+  return { ...computeTeacherSalaries(context, month, snapshots), missingDetails }
 }

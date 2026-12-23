@@ -39,12 +39,14 @@ export default function TeacherAdvancesPanel({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const teacherNameById = useMemo(() => Object.fromEntries(teachers.map((t) => [t.id, t.name])), [teachers])
+  const activeTeachers = useMemo(() => teachers.filter((t) => t.active), [teachers])
+  const isLocked = (teacherId, month) => validatedSalaryKeys.has(`${teacherId}:${normalizeMonthKey(month)}`)
   const monthOptions = useMemo(() => salaryMonthOptions(schoolYearStart), [schoolYearStart])
 
   const openAdd = () => {
     const today = new Date().toISOString().slice(0, 10)
     setForm({
-      teacherId: teachers[0]?.id || '',
+      teacherId: activeTeachers[0]?.id || '',
       amount: '',
       advanceDate: today,
       month: normalizeMonthKey(today),
@@ -75,13 +77,13 @@ export default function TeacherAdvancesPanel({
     })
   }
 
-  const salaryAlreadyValidated = form ? validatedSalaryKeys.has(`${form.teacherId}:${form.month}`) : false
+  const salaryAlreadyValidated = form ? isLocked(form.teacherId, form.month) : false
   const formMonthOptions = form && !monthOptions.some((o) => o.value === form.month)
     ? [{ value: form.month, label: monthLabelOf(form.month) }, ...monthOptions]
     : monthOptions
 
   const save = async () => {
-    if (!form.teacherId || !(Number(form.amount) > 0) || !form.advanceDate || !form.month) return
+    if (!form.teacherId || !(Number(form.amount) > 0) || !form.advanceDate || !form.month || salaryAlreadyValidated) return
     setSaving(true)
     setError(null)
     try {
@@ -121,7 +123,7 @@ export default function TeacherAdvancesPanel({
       {error && <p className="expenses-error" role="alert">{error}</p>}
       <div className="expenses-actions">
         {toolbar}
-        <button onClick={openAdd} disabled={teachers.length === 0}>＋ &nbsp; Ajouter une avance</button>
+        <button onClick={openAdd} disabled={activeTeachers.length === 0}>＋ &nbsp; Ajouter une avance</button>
       </div>
       <section className="expenses-table-wrap">
         <table className="expenses-table">
@@ -145,30 +147,35 @@ export default function TeacherAdvancesPanel({
                 <td colSpan={6} className="expense-empty">Aucune avance sur cette période.</td>
               </tr>
             ) : (
-              advances.map((advance) => (
+              advances.map((advance) => {
+                // Salaire validé : son bulletin est figé, ses avances aussi.
+                const locked = isLocked(advance.teacher_id, advance.month)
+                const lockedTitle = 'Salaire déjà validé : cette avance fait partie du bulletin'
+                return (
                 <tr key={advance.id}>
                   <td><b>{teacherNameById[advance.teacher_id] || 'Professeur supprimé'}</b></td>
                   <td>{formatAmount(advance.amount)}</td>
                   <td>{formatShortDate(advance.advance_date)}</td>
                   <td>
                     {monthLabelOf(normalizeMonthKey(advance.month))}
-                    {validatedSalaryKeys.has(`${advance.teacher_id}:${normalizeMonthKey(advance.month)}`) && (
+                    {locked && (
                       <span className="expense-type auto" title="Le salaire de ce mois est déjà validé">Salaire validé</span>
                     )}
                   </td>
                   <td>{advance.note || '—'}</td>
                   <td>
                     <div className="expense-row-actions">
-                      <button title="Modifier" aria-label="Modifier l'avance" onClick={() => openEdit(advance)}>
+                      <button disabled={locked} title={locked ? lockedTitle : 'Modifier'} aria-label="Modifier l'avance" onClick={() => openEdit(advance)}>
                         <Icon name="edit" />
                       </button>
-                      <button className="delete-expense" title="Supprimer" aria-label="Supprimer l'avance" onClick={() => remove(advance)}>
+                      <button className="delete-expense" disabled={locked} title={locked ? lockedTitle : 'Supprimer'} aria-label="Supprimer l'avance" onClick={() => remove(advance)}>
                         <Icon name="delete" />
                       </button>
                     </div>
                   </td>
                 </tr>
-              ))
+                )
+              })
             )}
           </tbody>
         </table>
@@ -182,8 +189,10 @@ export default function TeacherAdvancesPanel({
             <label>
               Professeur
               <select value={form.teacherId} onChange={update('teacherId')} autoFocus>
-                {!teacherNameById[form.teacherId] && <option value={form.teacherId}>Professeur supprimé</option>}
-                {teachers.map((teacher) => (
+                {!activeTeachers.some((t) => t.id === form.teacherId) && (
+                  <option value={form.teacherId}>{teacherNameById[form.teacherId] || 'Professeur supprimé'}</option>
+                )}
+                {activeTeachers.map((teacher) => (
                   <option key={teacher.id} value={teacher.id}>{teacher.name}</option>
                 ))}
               </select>
@@ -210,13 +219,13 @@ export default function TeacherAdvancesPanel({
             </label>
             {salaryAlreadyValidated && (
               <p className="expense-warning">
-                Le salaire de {monthLabelOf(form.month)} est déjà validé pour ce professeur. L'avance sera
-                tout de même déduite du net affiché dans son journal ; vérifiez le montant réellement versé.
+                Le salaire de {monthLabelOf(form.month)} est déjà validé pour ce professeur : son bulletin
+                ne change plus. Déduisez l'avance d'un mois pas encore validé.
               </p>
             )}
             <footer>
               <button onClick={() => setForm(null)}>Annuler</button>
-              <button onClick={save} disabled={saving}>
+              <button onClick={save} disabled={saving || salaryAlreadyValidated}>
                 {saving ? 'Enregistrement…' : 'Enregistrer'}
               </button>
             </footer>

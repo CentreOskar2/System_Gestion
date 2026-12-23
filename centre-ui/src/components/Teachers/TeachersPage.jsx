@@ -9,6 +9,8 @@ import TeacherProfile from './TeacherProfile'
 import { supabase } from '../../supabaseClient'
 import { uploadImage } from '../../utils/storage'
 import { invalidateFeesCache } from '../Accounting/feesApi'
+import { accountingDayBucket } from '../Accounting/monthUtils'
+import { isMissingColumn } from '../Accounting/salaryUtils'
 import './Teachers.css'
 
 function Toast({ notice }) {
@@ -19,6 +21,16 @@ function Toast({ notice }) {
       {notice.text}
     </div>
   )
+}
+
+// Écrit une fiche professeur. Tant que la migration 049 n'a pas été passée, la
+// colonne departure_date n'existe pas : la fiche s'enregistre alors sans elle.
+async function writeTeacher(payload, write) {
+  const result = await write(payload)
+  if (!isMissingColumn(result.error, 'departure_date')) return result
+  const rest = { ...payload }
+  delete rest.departure_date
+  return write(rest)
 }
 
 // Un professeur n'appartient a aucune succursale : il peut enseigner dans
@@ -96,6 +108,7 @@ async function fetchTeachersData() {
       phone: t.phone || '',
       address: t.address || '',
       hiredAt: t.hire_date || '',
+      departureDate: t.departure_date || '',
       photoUrl: t.photo_url || '',
       status: t.status,
       active: t.status === 'active',
@@ -314,6 +327,7 @@ export default function TeachersPage() {
       hire_date: form.hire_date,
       photo_url: form.photo_url,
       status: form.active ? 'active' : 'inactive',
+      departure_date: form.active ? null : form.departure_date || null,
       remuneration_type: form.remuneration_type,
       remuneration_amount: form.remuneration_type === 'fixe' ? fixedSalary : null,
       fixed_salary: form.remuneration_type === 'fixe' ? fixedSalary : null,
@@ -329,7 +343,7 @@ export default function TeachersPage() {
 
     let teacherId = form.id
     if (editing) {
-      const { error } = await supabase.from('teachers').update(payload).eq('id', teacherId)
+      const { error } = await writeTeacher(payload, (row) => supabase.from('teachers').update(row).eq('id', teacherId))
       if (error) throw new Error(error.message)
 
       const [lsRes, lvRes] = await Promise.all([
@@ -344,7 +358,7 @@ export default function TeachersPage() {
         levels
       )
     } else {
-      const { data, error } = await supabase.from('teachers').insert(payload).select('id').single()
+      const { data, error } = await writeTeacher(payload, (row) => supabase.from('teachers').insert(row).select('id').single())
       if (error) throw new Error(error.message)
       teacherId = data.id
       await syncTeacherLevelSubjects(teacherId, [], levelSubjects)
@@ -445,14 +459,20 @@ export default function TeachersPage() {
     const teacher = teachers.find((item) => item.id === teacherId)
     if (!teacher) return
     const newStatus = teacher.active ? 'inactive' : 'active'
-    const { error } = await supabase.from('teachers').update({ status: newStatus }).eq('id', teacherId)
+    // La date de départ borne ses bulletins (voir employmentChecker) ; elle se
+    // corrige dans la fiche si le professeur est parti plus tôt.
+    const departureDate = newStatus === 'active' ? null : accountingDayBucket()
+    const { error } = await writeTeacher(
+      { status: newStatus, departure_date: departureDate },
+      (row) => supabase.from('teachers').update(row).eq('id', teacherId)
+    )
     if (!error) {
       setTeachers((items) =>
         items.map((item) =>
-          item.id === teacherId ? { ...item, active: newStatus === 'active', status: newStatus } : item
+          item.id === teacherId ? { ...item, active: newStatus === 'active', status: newStatus, departureDate: departureDate || '' } : item
         )
       )
-      // Désactiver un professeur le retire du calcul des salaires : même signal
+      // Désactiver un professeur le retire des salaires des mois suivants : même signal
       // que pour une modification.
       invalidateFeesCache()
     }

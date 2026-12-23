@@ -3,7 +3,7 @@ import { pdfStyles, colors, formatMoney, PDF_FONT_FAMILY } from './pdfStyles'
 import { PdfBrandHeader, PdfSignatures } from './PdfBrandHeader'
 import { initials } from '../Students/utils/studentHelpers'
 import { formatShortDate } from '../Accounting/monthUtils'
-import { fixedSalaryOf } from '../Accounting/salaryUtils'
+import { fixedSalaryOf, salaryDetailNote } from '../Accounting/salaryUtils'
 
 const styles = StyleSheet.create({
   teacherCard: {
@@ -77,6 +77,7 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 10, fontFamily: PDF_FONT_FAMILY, fontWeight: 700 },
   totalValue: { fontSize: 16, fontFamily: PDF_FONT_FAMILY, fontWeight: 700, color: colors.primary },
   note: { marginTop: 14, padding: 10, borderRadius: 6, backgroundColor: '#effcf1', color: colors.successText, fontSize: 8.5 },
+  detailNote: { marginTop: 10, padding: 10, borderRadius: 6, backgroundColor: '#fff0d8', color: '#6d4300', fontSize: 8.5 },
   advancesCard: { marginTop: 10, padding: 14, borderRadius: 8, backgroundColor: '#fffaf2', border: '1px solid #f6d7a7' },
   advanceDate: { width: '22%' },
   advanceNote: { width: '50%' },
@@ -111,6 +112,7 @@ export default function SalaryJournalPdf({ teacher, monthLabel }) {
     Number.isFinite(group.revenue) ? group.revenue : group.studentsCount * group.price
   )
   const totalSalary = teacher.amount
+  const detailNote = salaryDetailNote(teacher)
 
   return (
     <Document>
@@ -219,6 +221,7 @@ export default function SalaryJournalPdf({ teacher, monthLabel }) {
             <Text style={styles.totalValue}>{formatMoney(totalSalary)}</Text>
           </View>
         </View>
+        {detailNote !== '' && <View style={styles.detailNote} wrap={false}><Text>{detailNote}</Text></View>}
         {teacher.advancesTotal > 0 && (
           <View style={styles.advancesCard} wrap={teacher.advances.length > UNBROKEN_ROWS_MAX}>
             <Text style={pdfStyles.sectionTitle}>Avances déjà versées</Text>

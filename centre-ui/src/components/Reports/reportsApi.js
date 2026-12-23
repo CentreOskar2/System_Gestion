@@ -3,7 +3,7 @@ import { fetchAllRows } from '../../utils/fetchAllRows'
 import { fetchFeesData, fetchTuitionCashPayments } from '../Accounting/feesApi'
 import { monthBalanceOf } from '../Accounting/tuitionCoverage'
 import { fetchFormationRevenue } from '../Formations/formationsApi'
-import { calculateSalary, formationRateKey, groupPrimeOf, primeCycleIdsOf } from '../Accounting/salaryUtils'
+import { calculateSalary, employmentChecker, formationRateKey, groupPrimeOf, primeCycleIdsOf } from '../Accounting/salaryUtils'
 import { DEFAULT_TEACHER_PRIME, fetchAppSettings } from '../../appSettings'
 import { academicMonths, academicYearStart, accountingDayBucket, formatShortDate, isEnrolledInMonth, schoolYearLabel } from '../Accounting/monthUtils'
 
@@ -103,7 +103,7 @@ export async function buildGroupsReport({ branchId, branchName, monthKey, slug }
 // 2. Professeurs
 // ---------------------------------------------------------------------------
 export async function buildTeachersReport({ branchId, branchName, monthKey, slug }) {
-  const teachersQuery = supabase.from('teachers').select('*').eq('status', 'active').order('last_name')
+  const teachersQuery = supabase.from('teachers').select('*').order('last_name')
   let groupsQuery = supabase.from('groups').select('id, level_id, subject_id, branch_id, formation_level_id')
   // Un professeur n'appartient a aucune succursale : la liste reste globale,
   // seuls les groupes se filtrent.
@@ -126,7 +126,7 @@ export async function buildTeachersReport({ branchId, branchName, monthKey, slug
     supabase.from('teacher_groups').select('teacher_id, group_id'),
     fetchAllRows(() => supabase.from('group_students').select('group_id, student_id').order('student_id').order('group_id')),
     fetchAllRows(() => supabase.from('students').select('id, status, registration_date, created_at').order('id')),
-    supabase.from('teacher_salaries').select('teacher_id').eq('month', monthKey).eq('status', 'paid'),
+    fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month, amount, status').order('teacher_id').order('month')),
     supabase.from('tariffs').select('level_id, subject_id, price'),
     fetchAllRows(() => supabase.from('student_payments').select('student_id, status').eq('month', monthKey).order('student_id')),
     supabase.from('teacher_branches').select('teacher_id, branch_id'),
@@ -161,7 +161,13 @@ export async function buildTeachersReport({ branchId, branchName, monthKey, slug
   const paidStudentIds = new Set(
     (paymentsRes.data || []).filter((p) => PAID_STATUSES.includes(p.status)).map((p) => p.student_id)
   )
-  const paidTeacherIds = new Set((salaryRes.data || []).map((r) => r.teacher_id))
+  // Salaire validé : son montant figé fait foi, comme dans la page Salaires.
+  const paidAmountByTeacher = new Map(
+    (salaryRes.data || [])
+      .filter((r) => r.status === 'paid' && sameMonth(r.month, monthKey))
+      .map((r) => [r.teacher_id, Number(r.amount) || 0])
+  )
+  const isEmployedInMonth = employmentChecker(salaryRes.data)
 
   const tariffsByLevelSubject = {}
   for (const row of tariffsRes.data || []) {
@@ -213,7 +219,7 @@ export async function buildTeachersReport({ branchId, branchName, monthKey, slug
     studentsByGroup[row.group_id].push(row.student_id)
   }
 
-  const rows = (teachersRes.data || []).map((t) => {
+  const rows = (teachersRes.data || []).filter((t) => isEmployedInMonth(t, monthKey)).map((t) => {
     const groups = (groupIdsByTeacher[t.id] || [])
       .map((groupId) => {
         const group = groupById[groupId]
@@ -256,13 +262,13 @@ export async function buildTeachersReport({ branchId, branchName, monthKey, slug
       'Succursale(s)': branchNames || '—',
       'Type de rémunération': t.remuneration_type === 'fixe' ? 'Fixe' : 'Pourcentage',
       'Taux ou montant fixe': rateLabel,
-      'Salaire calculé': amount,
-      Statut: paidTeacherIds.has(t.id) ? 'Validé' : 'En attente',
+      'Salaire calculé': paidAmountByTeacher.get(t.id) ?? amount,
+      Statut: paidAmountByTeacher.has(t.id) ? 'Validé' : 'En attente',
     }
   })
 
   return {
-    sheets: [{ name: 'Professeurs', data: withFallback(rows, { Nom: 'Aucun professeur actif' }) }],
+    sheets: [{ name: 'Professeurs', data: withFallback(rows, { Nom: 'Aucun professeur en poste ce mois-là' }) }],
     fileName: `professeurs_${branchSlug(branchName)}_${slug}`,
   }
 }
@@ -398,25 +404,24 @@ export async function buildTuitionReport({ branchId, branchName, monthKey, slug 
 // ---------------------------------------------------------------------------
 export async function buildExpensesReport({ branchId, branchName, monthKey, slug }) {
   let expensesQuery = supabase.from('expenses').select('*').eq('month', monthKey)
-  const teachersQuery = supabase
-    .from('teachers')
-    .select('id, first_name, last_name, remuneration_type, fixed_salary, remuneration_amount')
-    .eq('status', 'active')
+  const teachersQuery = supabase.from('teachers').select('*')
   if (branchId) {
     expensesQuery = expensesQuery.eq('branch_id', branchId)
   }
 
-  const [expensesRes, teachersRes, branchesRes] = await Promise.all([
+  const [expensesRes, teachersRes, branchesRes, salaryRes] = await Promise.all([
     expensesQuery,
     teachersQuery,
     supabase.from('branches').select('id, name'),
+    fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month, status').order('teacher_id').order('month')),
   ])
+  const isEmployedInMonth = employmentChecker(salaryRes.data)
   const branchMap = Object.fromEntries((branchesRes.data || []).map((b) => [b.id, b.name]))
   const persisted = expensesRes.data || []
   const validatedTeacherIds = new Set(persisted.filter((e) => e.type === 'Auto' && e.teacher_id).map((e) => e.teacher_id))
 
   const autoRows = (teachersRes.data || [])
-    .filter((t) => t.remuneration_type === 'fixe' && !validatedTeacherIds.has(t.id))
+    .filter((t) => t.remuneration_type === 'fixe' && isEmployedInMonth(t, monthKey) && !validatedTeacherIds.has(t.id))
     .map((t) => ({
       Intitulé: `Salaire fixe – ${`${t.first_name} ${t.last_name}`.trim()}`,
       Type: 'Auto',

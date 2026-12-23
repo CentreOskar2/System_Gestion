@@ -5,6 +5,7 @@ import { supabase } from '../../supabaseClient'
 import Toggle from './ui/Toggle'
 import { normalizePhoneInput, phoneValidationMessage } from '../../utils/validators'
 import { formationRateKey } from '../Accounting/salaryUtils'
+import { accountingDayBucket } from '../Accounting/monthUtils'
 
 const toForm = (teacher) =>
   teacher
@@ -16,6 +17,7 @@ const toForm = (teacher) =>
         phone: teacher.phone || '',
         address: teacher.address || '',
         hire_date: teacher.hiredAt || '',
+        departure_date: teacher.departureDate || '',
         photo_url: teacher.photoUrl || '',
         active: teacher.active,
         cycles: teacher.cycle_ids || [],
@@ -34,6 +36,7 @@ const toForm = (teacher) =>
         phone: '',
         address: '',
         hire_date: '',
+        departure_date: '',
         photo_url: '',
         active: true,
         cycles: [],
@@ -398,10 +401,29 @@ export default function TeacherForm({ teacher, onClose, onSave }) {
             <div className="teacher-date-status">
               <label>Date d'embauche<input type="date" value={form.hire_date} onChange={(e) => set('hire_date', e.target.value)} required /></label>
               <div className="teacher-active">
-                <Toggle checked={form.active} onChange={(value) => set('active', value)} />
+                <Toggle
+                  checked={form.active}
+                  onChange={(value) => {
+                    set('active', value)
+                    // Désactivé aujourd'hui : départ aujourd'hui, à corriger au besoin.
+                    if (!value && teacher?.active && !form.departure_date) set('departure_date', accountingDayBucket())
+                  }}
+                />
                 <span>Actif</span>
               </div>
             </div>
+            {!form.active && (
+              <label>
+                Date de départ
+                <input
+                  type="date"
+                  min={form.hire_date || undefined}
+                  value={form.departure_date}
+                  onChange={(e) => set('departure_date', e.target.value)}
+                />
+                <small>Ses bulletins restent visibles de son embauche jusqu'à ce mois.</small>
+              </label>
+            )}
           </section>
 
           <section className="teacher-card">

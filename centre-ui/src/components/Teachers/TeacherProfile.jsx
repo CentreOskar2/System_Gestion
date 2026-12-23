@@ -129,6 +129,7 @@ export default function TeacherProfile({ teacher, onBack }) {
               <p><Icon name="phone" /> {teacher.phone}</p>
               <p><Icon name="pin" /> {teacher.address || '—'}</p>
               <p><Icon name="calendar" /> Embauché le {teacher.hiredAt || '—'}</p>
+              {!teacher.active && teacher.departureDate && <p><Icon name="calendar" /> Parti(e) le {teacher.departureDate}</p>}
             </div>
           </aside>
           <section className="teacher-profile-details">
