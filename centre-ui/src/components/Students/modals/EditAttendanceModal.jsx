@@ -126,7 +126,7 @@ export default function EditAttendanceModal({ student, event, close, onSaved }) 
           <span>Événement</span>
           <select value={type} onChange={(e) => setType(e.target.value)}>
             {attendanceItems.map((item) => (
-              <option key={item.id} value={item.id}>{item.text}</option>
+              <option key={item.id} value={item.id}>{item.code} — {item.text}</option>
             ))}
           </select>
         </label>

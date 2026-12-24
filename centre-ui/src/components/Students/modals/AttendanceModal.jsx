@@ -10,13 +10,7 @@ const formatDate = (value) => {
   return year && month && day ? `${day}/${month}/${year}` : String(value || '')
 }
 
-const ARABIC_LABELS = {
-  absence: 'غياب',
-  cahier: 'الكراس غير مُحضَّر',
-  exercice: 'التمرين غير منجَز / ناقص',
-  betise: 'سلوك / مقالب',
-  retard: 'تأخر',
-}
+const ARABIC_LABELS = Object.fromEntries(attendanceItems.map((item) => [item.id, item.ar]))
 
 const buildWhatsAppMessage = (student, date, groupLabel, lines) => {
   const list = lines.map((line) => `• ${line}`).join('\n')
@@ -105,7 +99,6 @@ export default function AttendanceModal({ student, close }) {
     const text = ARABIC_LABELS[id] || id
     const detail = detailOf(id)
     if (id === 'retard' && detail) return `تأخير: ${detail} دقائق`
-    if (id === 'retard') return 'تأخير'
     if (detail) return `${text} (${detail})`
     return text
   }
@@ -161,11 +154,12 @@ export default function AttendanceModal({ student, close }) {
   }
 
   return <div className="student-overlay" onMouseDown={close}>
-    <section className="attendance-modal" onMouseDown={(event) => event.stopPropagation()}>
+    <section className="attendance-modal attendance-modal-wide" onMouseDown={(event) => event.stopPropagation()}>
       <button className="student-close" onClick={close}><Icon name="close" /></button>
       <h2>Pointage — {student.name}</h2>
       <p>Cochez tous les événements applicables (cumulables).</p>
 
+      <div className="attendance-fields">
       <label className="attendance-group">
         <span>Matière / Groupe concerné *</span>
         <select
@@ -191,36 +185,49 @@ export default function AttendanceModal({ student, close }) {
         <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
 
-      {attendanceItems.map((item) => (
-        <label className={`attendance-item ${selected.includes(item.id) ? 'checked' : ''}`} key={item.id}>
-          <span>
-            <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} />
-            {item.text}
-          </span>
-          {selected.includes(item.id) && item.id === 'retard' ? (
-            <label className="attendance-detail-field">
-              <span>Nombre de minutes</span>
-              <input
-                type="number"
-                min="0"
-                value={details[item.id] || ''}
-                onChange={(event) => setDetail(item.id, event.target.value)}
-              />
-            </label>
-          ) : null}
-          {selected.includes(item.id) && item.id !== 'retard' ? (
-            <textarea
-              className="attendance-detail-field"
-              placeholder="Détail (optionnel)..."
-              value={details[item.id] || ''}
-              onChange={(event) => setDetail(item.id, event.target.value)}
-            />
-          ) : null}
-        </label>
-      ))}
+      </div>
+
+      <div className="attendance-grid">
+        {attendanceItems.map((item) => {
+          const checked = selected.includes(item.id)
+          return (
+            <div className={`attendance-item is-${item.id} ${checked ? 'checked' : ''}`} key={item.id}>
+              <label className="attendance-choice">
+                <i className="attendance-code">{item.code}</i>
+                <span>
+                  <b>{item.text}</b>
+                  <small lang="ar" dir="rtl">{item.ar}</small>
+                </span>
+                <input type="checkbox" checked={checked} onChange={() => toggle(item.id)} />
+              </label>
+              {checked && (item.id === 'retard' ? (
+                <input
+                  className="attendance-detail-field"
+                  type="number"
+                  min="0"
+                  aria-label="Nombre de minutes de retard"
+                  placeholder="Nombre de minutes"
+                  value={details[item.id] || ''}
+                  onChange={(event) => setDetail(item.id, event.target.value)}
+                />
+              ) : (
+                <textarea
+                  className="attendance-detail-field"
+                  rows={2}
+                  aria-label={`Détail — ${item.text}`}
+                  placeholder="Détail (optionnel)..."
+                  value={details[item.id] || ''}
+                  onChange={(event) => setDetail(item.id, event.target.value)}
+                />
+              ))}
+            </div>
+          )
+        })}
+      </div>
 
       {error && <p className="sheet-empty" style={{ marginTop: 14 }}>{error}</p>}
       <footer>
+        <span className="attendance-count">{selected.length} événement{selected.length > 1 ? 's' : ''} coché{selected.length > 1 ? 's' : ''}</span>
         <button onClick={close}>Annuler</button>
         <button onClick={handleSave} disabled={saving || loadingGroups || groupOptions.length === 0}>
           {saving ? 'Enregistrement...' : 'Enregistrer'}

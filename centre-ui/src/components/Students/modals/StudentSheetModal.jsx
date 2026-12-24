@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Icon from '../../Icon'
+import { attendanceItems } from '../data/mockStudents'
 import { initials, today } from '../utils/studentHelpers'
 import { supabase } from '../../../supabaseClient'
 import { academicMonths, normalizeMonthKey, paymentDayOf } from '../../Accounting/monthUtils'
@@ -26,14 +27,8 @@ function monthsBetween(from, to) {
 
 const MONTHS = academicMonths()
 
-const EVENT_META = [
-  { id: 'absence', emoji: '🔴', label: 'Absence' },
-  { id: 'retard', emoji: '⏱️', label: 'Retard' },
-  { id: 'betise', emoji: '⚠️', label: 'Bêtise / Discipline' },
-  { id: 'cahier', emoji: '📘', label: 'Cahier non apporté' },
-  { id: 'exercice', emoji: '📝', label: 'Exercice non fait' },
-]
-const labelOf = (type) => EVENT_META.find((meta) => meta.id === type)?.label || type
+const labelOf = (type) => attendanceItems.find((meta) => meta.id === type)?.text || type
+const codeOf = (type) => attendanceItems.find((meta) => meta.id === type)?.code
 
 const sumAmounts = (rows) => rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
 
@@ -155,7 +150,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
   const placeFilter = eventPlaces.includes(selectedPlace) ? selectedPlace : 'all'
   const shownEvents = (events || []).filter((event) => placeFilter === 'all' || eventPlaceLabel(event) === placeFilter)
 
-  const eventCounts = Object.fromEntries(EVENT_META.map((meta) => [meta.id, 0]))
+  const eventCounts = Object.fromEntries(attendanceItems.map((meta) => [meta.id, 0]))
   for (const event of shownEvents) {
     if (eventCounts[event.event_type] !== undefined) eventCounts[event.event_type] += 1
   }
@@ -187,9 +182,9 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
     if (exporting) return
     setExporting(true)
     try {
-      const eventStats = EVENT_META.map((meta) => ({
+      const eventStats = attendanceItems.map((meta) => ({
         id: meta.id,
-        label: meta.label,
+        label: `${meta.code} · ${meta.text}`,
         count: eventCounts[meta.id],
         note: meta.id === 'retard' && totalRetardMinutes > 0 ? `${totalRetardMinutes} min` : undefined,
       }))
@@ -327,9 +322,9 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
               </div>
             </header>
             <div className="monthly-stats">
-              {EVENT_META.map((meta) => (
-                <div key={meta.id} className={eventCounts[meta.id] ? 'has-count' : ''}>
-                  <small>{meta.emoji} {meta.label}</small>
+              {attendanceItems.map((meta) => (
+                <div key={meta.id} className={`is-${meta.id} ${eventCounts[meta.id] ? 'has-count' : ''}`} title={meta.text}>
+                  <small><i className="attendance-code">{meta.code}</i> {meta.text}</small>
                   <b>{eventCounts[meta.id]}</b>
                   <span>
                     {meta.id === 'retard'
@@ -354,7 +349,9 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
                       <tr key={`${event.event_date}-${event.event_type}-${index}`}>
                         <td>{formatDate(event.event_date)}</td>
                         <td>{eventPlaceLabel(event)}</td>
-                        <td>{labelOf(event.event_type)}</td>
+                        <td className={`is-${event.event_type}`}>
+                          {codeOf(event.event_type) && <i className="attendance-code">{codeOf(event.event_type)}</i>} {labelOf(event.event_type)}
+                        </td>
                         <td>{event.detail || '—'}</td>
                         <td className="sheet-event-actions">
                           <button

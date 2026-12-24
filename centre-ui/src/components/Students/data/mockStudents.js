@@ -7,12 +7,20 @@ export const students = [
   { id: 6, name: 'Mehdi Peretti', code: 'REG-2026-1005', cycle: 'Préscolaire', level: 'Grande section', branch: 'Succursale Centre', subjects: 0, payment: 'Payé', active: true, phone: '0653100415' },
 ]
 
+// Motifs du pointage, dans l'ordre du centre. `id` est ce qui est enregistré
+// dans student_events.event_type (ne jamais le changer), `code` l'abréviation
+// du centre, `ar` le texte envoyé aux parents par WhatsApp.
 export const attendanceItems = [
-  { id: 'absence', text: 'Absence' },
-  { id: 'cahier', text: 'Cahier non apporté' },
-  { id: 'exercice', text: 'Exercice non fait / manquant' },
-  { id: 'betise', text: 'Bêtise', detail: 'Détail (optionnel)...' },
-  { id: 'retard', text: 'Retard', detail: 'Nombre de minutes' }
+  { id: 'retard', code: 'R', text: 'Retard', ar: 'التأخر' },
+  { id: 'exercice', code: 'E', text: 'Exercices non faits', ar: 'عدم إنجاز التمارين' },
+  { id: 'livre', code: 'L', text: 'Livre non apporté', ar: 'عدم إحضار الكتاب' },
+  { id: 'cahier', code: 'C', text: 'Cahier non apporté', ar: 'عدم إحضار الدفتر' },
+  { id: 'betise', code: 'B', text: 'Bêtise / Chahut', ar: 'الشغب' },
+  { id: 'absence', code: 'A', text: 'Absence', ar: 'الغياب' },
+  { id: 'telephone', code: 'Te', text: 'Utilisation du téléphone', ar: 'استعمال الهاتف' },
+  { id: 'blouse', code: 'Ta', text: 'Blouse (tablier)', ar: 'الوزرة' },
+  { id: 'recitation', code: 'Ri', text: 'Leçon non apprise (récitation)', ar: 'عدم الحفظ' },
+  { id: 'outils', code: 'O', text: 'Outils non apportés', ar: 'عدم إحضار الأدوات' },
 ]
 
 export const subjects = ['Mathématiques', 'Physique-Chimie', 'SVT', 'Français', 'Anglais']
