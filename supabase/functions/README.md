@@ -40,3 +40,15 @@ Used by the status toggle and the edit form in Users.jsx.
 ```powershell
 supabase functions deploy set-user-status
 ```
+
+## `teacher-account`
+
+Creates and manages the phone-attendance accounts of teachers
+(`teacher_accounts`, migration 051): create, change login or password, enable or
+disable. A phone-number login is stored in Auth as `06xxxxxxxx@prof.invalid`;
+the same rule lives in `src/utils/loginId.js`. Only an authenticated, active
+`super_admin` can call it. Used by the "Accès mobile" card in TeacherProfile.
+
+```powershell
+supabase functions deploy teacher-account
+```

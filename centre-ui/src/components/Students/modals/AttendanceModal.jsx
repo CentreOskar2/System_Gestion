@@ -1,28 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import Icon from '../../Icon'
 import { attendanceItems } from '../data/mockStudents'
-import { fetchAttendancePlaces, saveAttendanceEvents } from '../attendanceApi'
+import { fetchAttendancePlaces, markEventsNotified, saveAttendanceEvents } from '../attendanceApi'
+import { attendanceLine, buildAttendanceMessage } from '../attendanceMessage'
 import { reserveWhatsAppWindow, whatsappLink } from '../../Accounting/delinquenciesApi'
 import { today } from '../utils/studentHelpers'
-
-const formatDate = (value) => {
-  const [year, month, day] = String(value || '').split('-')
-  return year && month && day ? `${day}/${month}/${year}` : String(value || '')
-}
-
-const ARABIC_LABELS = Object.fromEntries(attendanceItems.map((item) => [item.id, item.ar]))
-
-const buildWhatsAppMessage = (student, date, groupLabel, lines) => {
-  const list = lines.map((line) => `• ${line}`).join('\n')
-  const groupLine = groupLabel ? `\nMatière / groupe : *${groupLabel}*\n` : ''
-  return (
-    `مرحباً،\n\n` +
-    `تقرير المتابعة للتلميذ(ة) *${student.name}* بتاريخ *${formatDate(date)}* :\n` +
-    `${groupLine}${list}\n\n` +
-    `يرجى التواصل مع إدارة مركز أوسكار عند الحاجة.\n\n` +
-    `مع تحياتنا،\n*مركز أوسكار*`
-  )
-}
 
 export default function AttendanceModal({ student, close }) {
   const [date, setDate] = useState(today())
@@ -95,14 +77,6 @@ export default function AttendanceModal({ student, close }) {
   }
   const detailOf = (id) => String(details[id] ?? '').trim()
 
-  const lineOf = (id) => {
-    const text = ARABIC_LABELS[id] || id
-    const detail = detailOf(id)
-    if (id === 'retard' && detail) return `تأخير: ${detail} دقائق`
-    if (detail) return `${text} (${detail})`
-    return text
-  }
-
   const handleSave = async () => {
     if (saving) return
     setError('')
@@ -122,7 +96,9 @@ export default function AttendanceModal({ student, close }) {
       return
     }
 
-    const message = buildWhatsAppMessage(student, date, selectedGroupLabel, selected.map(lineOf))
+    const message = buildAttendanceMessage(student.name, date, [
+      { label: selectedGroupLabel, lines: selected.map((id) => attendanceLine(id, detailOf(id))) },
+    ])
     const link = whatsappLink(student.phone, message)
     // Avant l'enregistrement : ouverte après, la fenêtre est bloquée (voir reserveWhatsAppWindow).
     const whatsapp = link ? reserveWhatsAppWindow() : null
@@ -143,6 +119,17 @@ export default function AttendanceModal({ student, close }) {
         return
       }
       whatsapp?.open(link)
+      // Pour la page Pointages. Le pointage est enregistré et WhatsApp ouvert :
+      // un échec ici laisse seulement l'élève dans « À envoyer ».
+      if (whatsapp) {
+        await markEventsNotified(selected.map((id) => ({
+          student_id: student.id,
+          group_id: selectedGroup.groupId,
+          subject_id: selectedGroup.subjectId,
+          event_date: date,
+          event_type: id,
+        }))).catch((err) => console.error(err))
+      }
       close()
     } catch (err) {
       whatsapp?.cancel()

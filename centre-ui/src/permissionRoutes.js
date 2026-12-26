@@ -1,6 +1,8 @@
 // Ordered list of permission -> landing route. Order defines priority when picking
 // where to send a user after login (or when they hit an unknown/unauthorized path).
 export const PERMISSION_ROUTES = [
+  // Compte professeur : sa seule permission (voir AuthContext).
+  { perm: 'teacher_space', path: '/prof' },
   { perm: 'dashboard', path: '/dashboard' },
   { perm: 'students', path: '/students' },
   { perm: 'groups', path: '/groups' },

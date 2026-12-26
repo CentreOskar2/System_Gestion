@@ -1,0 +1,42 @@
+/* Pointages du jour (administration). Couleurs des motifs : Students.css. */
+.pointages-page { min-width: 0; min-height: 100vh; padding-top: 26px; background: #f5f7fb; color: #172033; }
+.pointages-content { max-width: 1180px; margin: 0 auto; padding: 40px 38px 60px; }
+.pointages-heading { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; margin-bottom: 22px; }
+.pointages-heading > div { flex: 1 1 340px; }
+.pointages-heading h1 { margin: 0 0 4px; font-size: clamp(1.7rem, 3vw, 2.1rem); }
+.pointages-heading p { margin: 0; color: #5d6a80; }
+.pointages-heading label span { display: block; margin-bottom: 5px; color: #5d6a80; font-size: .85rem; font-weight: 650; }
+.pointages-heading :is(input, select) { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #cfd8e6; border-radius: 10px; background: #fff; color: #172033; font: inherit; }
+.pointages-page :is(button, input, select):focus-visible { outline: 3px solid rgba(49, 95, 236, .45); outline-offset: 2px; }
+
+.pointages-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.pointages-tabs button { min-height: 44px; padding: 0 16px; border: 1px solid #d6deea; border-radius: 11px; background: #fff; color: #3d4a60; font-weight: 650; }
+.pointages-tabs button[aria-pressed='true'] { border-color: #315fec; background: #315fec; color: #fff; }
+.pointages-tabs b { margin-left: 5px; }
+
+.pointages-error { margin: 0 0 16px; padding: 12px 16px; border-radius: 11px; background: #fdecec; color: #a32020; }
+.pointages-empty { margin: 0; padding: 40px 20px; border: 1px dashed #cfd8e6; border-radius: 14px; color: #5d6a80; text-align: center; }
+
+.pointages-list { margin: 0; padding: 0; overflow: hidden; border: 1px solid #e0e6f0; border-radius: 16px; background: #fff; list-style: none; }
+.pointages-list li { display: flex; align-items: center; gap: 20px; padding: 18px 20px; }
+.pointages-list li + li { border-top: 1px solid #e9eef5; }
+.pointages-student { flex: 1; min-width: 0; }
+.pointages-student h2 { margin: 0; font-size: 1.05rem; }
+.pointages-place { margin-top: 8px; }
+.pointages-place p { margin: 0 0 6px; color: #5d6a80; font-size: .88rem; }
+.pointages-place p b { margin-right: 8px; color: #3d4a60; font-weight: 650; }
+.pointages-place > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.pointages-event { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 10px 5px 6px; border-radius: 9px; background: var(--tone-soft, #edf1f7); color: #172033; font-size: .9rem; overflow-wrap: anywhere; }
+.pointages-event .attendance-code { background: var(--tone, #526078); color: #fff; }
+.pointages-event small { color: #14713d; font-weight: 700; white-space: nowrap; }
+.pointages-send { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 16px; border: 1px solid #14713d; border-radius: 11px; background: #14713d; color: #fff; font-weight: 700; }
+.pointages-send svg { width: 21px; height: 21px; }
+.pointages-send.is-again { background: #fff; color: #14713d; }
+.pointages-send:disabled { opacity: .6; cursor: wait; }
+.pointages-nophone { flex: 0 0 auto; color: #a14a05; font-size: .9rem; font-weight: 650; }
+
+@media (max-width: 720px) {
+  .pointages-content { padding: 26px 16px 40px; }
+  .pointages-heading label { flex: 1 1 150px; min-width: 0; }
+  .pointages-list li { flex-direction: column; align-items: stretch; gap: 14px; padding: 16px; }
+}

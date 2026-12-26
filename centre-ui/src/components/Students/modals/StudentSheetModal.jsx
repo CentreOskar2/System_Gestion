@@ -352,7 +352,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
                         <td className={`is-${event.event_type}`}>
                           {codeOf(event.event_type) && <i className="attendance-code">{codeOf(event.event_type)}</i>} {labelOf(event.event_type)}
                         </td>
-                        <td>{event.detail || '—'}</td>
+                        <td>{event.detail || '—'}{event.authorName && <small className="sheet-event-author">Pointé par {event.authorName}</small>}</td>
                         <td className="sheet-event-actions">
                           <button
                             type="button"

@@ -16,6 +16,7 @@ import Settings from './components/Settings/Settings'
 import Teachers from './components/Teachers/TeachersPage'
 import Groups from './components/Groups/GroupsPage'
 import Students from './components/Students/StudentsPage'
+import AttendancePage from './components/Attendance/AttendancePage'
 import FeesPage from './components/Accounting/FeesPage'
 import RegistrationFeesPage from './components/Accounting/RegistrationFeesPage'
 import FormationFeesPage from './components/Accounting/FormationFeesPage'
@@ -23,6 +24,7 @@ import DelinquenciesPage from './components/Accounting/DelinquenciesPage'
 import SalariesPage from './components/Accounting/SalariesPage'
 import ExpensesPage from './components/Accounting/ExpensesPage'
 import NetProfitPage from './components/Accounting/NetProfitPage'
+import TeacherSpace from './components/TeacherSpace/TeacherSpace'
 import ReportsPage from './components/Reports/ReportsPage'
 import { firstAllowedPath } from './permissionRoutes'
 
@@ -32,6 +34,7 @@ const sidebarSections = [
     items: [
       { label: 'Dashboard', icon: 'grid', path: '/dashboard', requiredPerm: 'dashboard' },
       { label: 'Étudiants', icon: 'users', path: '/students', requiredPerm: 'students' },
+      { label: 'Pointages', icon: 'calendar', path: '/pointages', requiredPerm: 'students' },
       { label: 'Groupes', icon: 'layers', path: '/groups', requiredPerm: 'groups' },
       { label: 'Professeurs', icon: 'cap', path: '/teachers', requiredPerm: 'teachers' },
       {
@@ -125,10 +128,12 @@ function App() {
           <Routes>
             <Route path="/" element={<Navigate to="/login" replace />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/prof" element={<ProtectedRoute requiredPerm="teacher_space"><TeacherSpace /></ProtectedRoute>} />
             <Route element={<ProtectedRoute />}>
               <Route element={<DashboardLayout />}>
                 <Route path="/dashboard" element={<ProtectedRoute requiredPerm="dashboard"><Dashboard /></ProtectedRoute>} />
                 <Route path="/students" element={<ProtectedRoute requiredPerm="students"><Students /></ProtectedRoute>} />
+                <Route path="/pointages" element={<ProtectedRoute requiredPerm="students"><AttendancePage /></ProtectedRoute>} />
                 <Route path="/groups" element={<ProtectedRoute requiredPerm="groups"><Groups /></ProtectedRoute>} />
                 <Route path="/teachers" element={<ProtectedRoute requiredPerm="teachers"><Teachers /></ProtectedRoute>} />
                 <Route path="/accounting/fees" element={<ProtectedRoute requiredPerm="tuition"><FeesPage /></ProtectedRoute>} />

@@ -12,9 +12,37 @@ const RELOADED_KEY = 'oskar_reloaded_for_version'
 
 let registration = null
 
+// Saisie en cours hors d'un champ (pointage d'un professeur) : posé par l'écran
+// concerné, il retarde le rechargement comme une frappe au clavier.
+let unsavedWork = false
+export function setUnsavedWork(value) {
+  unsavedWork = value
+}
+
+// Invitation d'installation d'Android : elle n'arrive qu'une fois, souvent avant
+// que l'écran qui la propose soit affiché. On la garde.
+let installPrompt = null
+const installListeners = new Set()
+function setInstallPrompt(value) {
+  installPrompt = value
+  installListeners.forEach((listener) => listener())
+}
+export function getInstallPrompt() {
+  return installPrompt
+}
+export function onInstallPromptChange(listener) {
+  installListeners.add(listener)
+  return () => installListeners.delete(listener)
+}
+export function showInstallPrompt() {
+  installPrompt?.prompt()
+  setInstallPrompt(null)
+}
+
 // Recharger pendant une saisie ferait perdre une inscription en cours : on
 // attend simplement la prochaine vérification.
 function isUserTyping() {
+  if (unsavedWork) return true
   const el = document.activeElement
   if (!el) return false
   if (el.isContentEditable) return true
@@ -67,6 +95,12 @@ async function checkForUpdate() {
 }
 
 export function setupPwa() {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault()
+    setInstallPrompt(event)
+  })
+  window.addEventListener('appinstalled', () => setInstallPrompt(null))
+
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
 
   window.addEventListener('load', async () => {

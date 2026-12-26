@@ -1012,3 +1012,17 @@
     width: 100%;
   }
 }
+
+/* Accès mobile du professeur (pointage) */
+.teacher-access p { margin: 0 0 14px; color: #5d6a80; }
+.teacher-access form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.teacher-access label { display: grid; gap: 6px; font-size: .9rem; font-weight: 650; }
+.teacher-access input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #cfd8e6; border-radius: 10px; background: #fff; color: #142033; }
+.teacher-access-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.teacher-access form .teacher-access-row { grid-column: 1 / -1; }
+.teacher-access button, .teacher-access-send a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 16px; border: 1px solid #cfd8e6; border-radius: 10px; background: #fff; color: #142033; font-weight: 650; text-decoration: none; }
+.teacher-access button.is-primary, .teacher-access-send a { border-color: #315fec; background: #315fec; color: #fff; }
+.teacher-access button:disabled { opacity: .6; cursor: not-allowed; }
+.teacher-access-send { margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: #e8f6ee; }
+.teacher-access-send p { color: #142033; }
+.teacher-access .teacher-access-error { margin: 14px 0 0; color: #a32020; }

@@ -472,3 +472,4 @@ img.student-table-avatar {
 .monthly-stats small .attendance-code { vertical-align: middle; }
 @media (max-width: 640px) { .attendance-fields, .attendance-grid { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .attendance-modal-wide footer { bottom: -26px; flex-wrap: wrap; margin: 20px -18px -26px; padding: 14px 18px; }.attendance-count { width: 100%; } }
+.sheet-event-author { display: block; margin-top: 2px; color: #647088; font-size: .8rem; }

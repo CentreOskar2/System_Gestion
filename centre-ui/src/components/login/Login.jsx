@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../supabaseClient'
 import { useAuth } from '../../context/AuthContext'
 import { firstAllowedPath } from '../../permissionRoutes'
+import { loginToEmail } from '../../utils/loginId'
 import './Login.css'
 
 function GraduationCap() {
@@ -24,9 +25,9 @@ function FieldIcon({ type }) {
 
 export default function Login() {
   const navigate = useNavigate()
-  const { user, permissions, loading: authLoading } = useAuth()
+  const { user, permissions, loading: authLoading, accessError } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
-  const [email, setEmail] = useState('')
+  const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -42,20 +43,34 @@ export default function Login() {
 
   const handleSubmit = async (event) => {
     event.preventDefault()
-    setSubmitting(true)
     setError(null)
+    const email = loginToEmail(login)
+    if (!email) {
+      setError('Saisissez votre email, ou votre numéro de téléphone (06…).')
+      return
+    }
+    setSubmitting(true)
 
     const { error: authError } = await supabase.auth.signInWithPassword({ email, password })
 
     if (authError) {
       // Compte désactivé : set-user-status l'a bloqué dans Supabase Auth.
       const banned = authError.code === 'user_banned' || /banned/i.test(authError.message || '')
-      setError(banned ? "Ce compte est désactivé. Contactez l'administrateur." : authError.message)
+      const wrong = authError.code === 'invalid_credentials' || /invalid login/i.test(authError.message || '')
+      setError(
+        banned
+          ? "Ce compte est désactivé. Contactez l'administrateur."
+          : wrong
+            ? 'Identifiant ou mot de passe incorrect.'
+            : authError.message
+      )
       setSubmitting(false)
       return
     }
 
     // Redirect happens once AuthContext resolves the account's permissions (see effect above).
+    // Refusé après connexion (accessError) : le formulaire doit resservir.
+    setSubmitting(false)
   }
 
   if (authLoading || user) {
@@ -87,10 +102,10 @@ export default function Login() {
           </header>
 
           <label>
-            <span>Adresse Email</span>
+            <span>Email ou téléphone</span>
             <div className="login-input">
               <FieldIcon type="mail" />
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <input type="text" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required />
             </div>
           </label>
 
@@ -105,7 +120,7 @@ export default function Login() {
             </div>
           </label>
 
-          {error && <p className="login-error">{error}</p>}
+          {(error || accessError) && <p className="login-error" role="alert">{error || accessError}</p>}
 
           <label className="remember-me">
             <input type="checkbox" />

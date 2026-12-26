@@ -8,12 +8,22 @@ const PROFILE_RETRY_MS = 5000
 // Fréquence de vérification qu'un compte connecté est toujours actif.
 const STATUS_CHECK_MS = 60 * 1000
 
+// Professeur connecté (espace pointage) : { data, error }. Tant que la migration
+// 051 n'a pas été passée, la fonction n'existe pas : ce n'est pas un professeur.
+async function fetchTeacherIdentity() {
+  const { data, error } = await supabase.rpc('teacher_me')
+  if (error?.code === 'PGRST202') return { data: null, error: null }
+  return { data: data?.[0] || null, error }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [role, setRole] = useState(null)
   const [permissions, setPermissions] = useState([])
   const [loading, setLoading] = useState(true)
+  // Connexion acceptée par Supabase mais compte sans accès : affiché au login.
+  const [accessError, setAccessError] = useState('')
   // Compte dont le profil est chargé (ou en cours de chargement). Sert à ne
   // recharger le profil que lorsque le compte change réellement.
   const loadedUserIdRef = useRef(null)
@@ -36,7 +46,28 @@ export function AuthProvider({ children }) {
       return
     }
 
+    // Pas un compte du personnel : peut-être un professeur.
+    const { data: teacher, error: teacherError } = userData
+      ? { data: null, error: null }
+      : await fetchTeacherIdentity()
+    if (teacherError) {
+      console.error(teacherError)
+      setTimeout(() => {
+        if (loadedUserIdRef.current === userId) fetchProfile(userId)
+      }, PROFILE_RETRY_MS)
+      return
+    }
+    if (teacher) {
+      setAccessError('')
+      setProfile(teacher)
+      setRole('teacher')
+      setPermissions(['teacher_space'])
+      setLoading(false)
+      return
+    }
+
     if (!userData) {
+      setAccessError("Ce compte n'a pas accès à la plateforme. Contactez l'administration.")
       await supabase.auth.signOut()
       setUser(null)
       setProfile(null)
@@ -47,6 +78,7 @@ export function AuthProvider({ children }) {
     }
 
     if (userData.status !== 'active') {
+      setAccessError("Ce compte est désactivé. Contactez l'administrateur.")
       await supabase.auth.signOut()
       setUser(null)
       setProfile(null)
@@ -56,6 +88,7 @@ export function AuthProvider({ children }) {
       return
     }
 
+    setAccessError('')
     setProfile(userData)
     setRole(userData.role)
 
@@ -126,14 +159,16 @@ export function AuthProvider({ children }) {
   // serveur, set-user-status bloque aussi le renouvellement de sa session.)
   const userId = user?.id
   useEffect(() => {
-    if (!userId) return undefined
+    if (!userId || !role) return undefined
     let stopped = false
     const checkStillActive = async () => {
       if (stopped || document.visibilityState !== 'visible') return
-      const { data, error } = await supabase.from('users').select('status').eq('id', userId).maybeSingle()
+      const { data, error } = role === 'teacher'
+        ? await fetchTeacherIdentity()
+        : await supabase.from('users').select('status').eq('id', userId).maybeSingle()
       // Une erreur réseau ne prouve rien : on réessaiera au prochain tour.
       if (stopped || error) return
-      if (!data || data.status !== 'active') {
+      if (!data || (role !== 'teacher' && data.status !== 'active')) {
         loadedUserIdRef.current = null
         await supabase.auth.signOut()
       }
@@ -145,7 +180,7 @@ export function AuthProvider({ children }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', checkStillActive)
     }
-  }, [userId])
+  }, [userId, role])
 
   const can = useCallback((perm) => permissions.includes(perm), [permissions])
 
@@ -159,7 +194,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, profile, role, permissions, loading, signOut, can }}>
+    <AuthContext.Provider value={{ user, profile, role, permissions, loading, accessError, signOut, can }}>
       {children}
     </AuthContext.Provider>
   )

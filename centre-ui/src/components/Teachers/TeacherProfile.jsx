@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Header from '../shared/Header'
 import Icon from '../Icon'
 import { initials } from '../Students/utils/studentHelpers'
+import TeacherAccessCard from './TeacherAccessCard'
 import { supabase } from '../../supabaseClient'
 
 const formatAmount = (value) => `${Number(value || 0).toLocaleString('fr-FR')} DH`
@@ -232,6 +233,8 @@ export default function TeacherProfile({ teacher, onBack }) {
                 </div>
               )}
             </article>
+
+            <TeacherAccessCard teacher={teacher} />
 
             <article className="teacher-profile-card teacher-salary-history">
               <h2>Historique des salaires</h2>
