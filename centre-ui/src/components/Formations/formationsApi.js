@@ -332,13 +332,17 @@ export async function fetchFormationFeesData(branchId = null) {
 // Tolérant à l'absence de la table : tant que la migration 031 n'est pas passée,
 // on renvoie une liste vide plutôt que de casser les écrans financiers.
 export async function fetchFormationRevenue() {
-  const { data, error } = await supabase
-    .from('formation_payments')
-    .select('amount, status, month, paid_at, student_formations!inner(student_id)')
-    .eq('status', 'paid')
+  // Lu par pages : au-delà de 1000 paiements, le reste manquait au bénéfice net.
+  const { data, error } = await fetchAllRows(() =>
+    supabase
+      .from('formation_payments')
+      .select('id, amount, status, month, paid_at, student_formations!inner(student_id)')
+      .eq('status', 'paid')
+      .order('id')
+  )
   if (error) {
-    console.error(error)
-    return []
+    if (error.code === '42P01' || error.code === 'PGRST205') return []
+    throw new Error(error.message)
   }
   return (data || [])
     .filter((row) => row.student_formations?.student_id)

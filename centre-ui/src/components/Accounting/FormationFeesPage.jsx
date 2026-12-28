@@ -16,9 +16,11 @@ import {
   schoolYearOptions,
   schoolYearLabel,
   currentMonthKey,
+  schoolYearStartOfMonth,
 } from './monthUtils'
 import { fetchAppSettings } from '../../appSettings'
-import { fetchRegistrationFees, recordRegistrationFeePayment, registrationFeeCashPayments } from './registrationFeesApi'
+import { fetchRegistrationFees, fetchRegistrationFeeRevenue, recordRegistrationFeePayment } from './registrationFeesApi'
+import { formationCashPayments, formationMonthSummary, receivedIn, registrationCashOf } from './revenueSummary'
 import RegistrationFeeModal from './RegistrationFeeModal'
 import RegistrationFeeBadge from './RegistrationFeeBadge'
 import { printPdfDocument } from '../pdf/downloadPdf'
@@ -64,7 +66,7 @@ export default function FormationFeesPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const [schoolYearStart, setSchoolYearStart] = useState(String(currentMonthKey().slice(0, 4)))
+  const [schoolYearStart, setSchoolYearStart] = useState(() => String(schoolYearStartOfMonth(currentMonthKey())))
   const [selected, setSelected] = useState(null)
   // Montant saisi dans la modale d'encaissement (demi-mois, remise...).
   const [amountInput, setAmountInput] = useState('')
@@ -73,6 +75,9 @@ export default function FormationFeesPage() {
   const [activeView, setActiveView] = useState('calendar')
   const [appSettings, setAppSettings] = useState(null)
   const [registrationFees, setRegistrationFees] = useState({})
+  const [registrationCash, setRegistrationCash] = useState([])
+  // Mois consulté pour les cartes, comme sur la page Frais de scolarité.
+  const [statsMonthKey, setStatsMonthKey] = useState(() => currentMonthKey())
   const [feeModal, setFeeModal] = useState(null)
 
   const schoolYearKeyLabel = schoolYearLabel(schoolYearStart)
@@ -128,67 +133,71 @@ export default function FormationFeesPage() {
     }
   }, [schoolYearKeyLabel])
 
+  // Caisse des frais d'inscription, relue quand ils changent (versement enregistré).
+  useEffect(() => {
+    let active = true
+    fetchRegistrationFeeRevenue()
+      .then((data) => {
+        if (active) setRegistrationCash(data)
+      })
+      .catch((err) => {
+        console.error(err)
+        if (active) setError(err.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [registrationFees])
+
   const schoolMonths = useMemo(() => buildSchoolMonths(schoolYearStart), [schoolYearStart])
+  const changeSchoolYear = (value) => {
+    setSchoolYearStart(value)
+    const months = buildSchoolMonths(value)
+    const key = currentMonthKey()
+    setStatsMonthKey(months.some((month) => month.key === key) ? key : months[0]?.key || key)
+  }
   const today = useMemo(() => parseLocalDate(accountingDayBucket(new Date(nowTick))), [nowTick])
   const currentDayKey = accountingDayBucket(new Date(nowTick))
 
-  // Un encaissement de formation est rattaché à une INSCRIPTION (élève × niveau).
-  // On le ramène à l'élève : les KPI et l'historique comptent des élèves
-  // distincts, pas des inscriptions.
-  const studentIdByEnrollment = useMemo(
-    () => Object.fromEntries(rows.map((row) => [row.id, row.studentId])),
-    [rows]
+  const formationData = useMemo(() => ({ rows, paymentsByEnrollment }), [rows, paymentsByEnrollment])
+  // Caisse de cette page : les mensualités de formation, et les frais
+  // d'inscription des élèves sans niveau scolaire (la page Scolarité compte ceux
+  // des autres). Chaque versement compte le jour où il a été reçu.
+  const formationPayments = useMemo(() => formationCashPayments(formationData), [formationData])
+  const registrationPayments = useMemo(
+    () => registrationCashOf(registrationCash, selectedBranch).formation,
+    [registrationCash, selectedBranch]
   )
-
-  const allPayments = useMemo(() => {
-    const formationPayments = Object.entries(paymentsByEnrollment).flatMap(([enrollmentId, list]) =>
-      (list || [])
-        .filter(() => studentIdByEnrollment[enrollmentId])
-        .map((payment) => ({ ...payment, student_id: studentIdByEnrollment[enrollmentId], enrollment_id: enrollmentId }))
-    )
-    // Les frais d'inscription d'un élève « formation seule » sont encaissés sur
-    // cette page : ils comptent donc dans cette caisse, et dans aucune autre —
-    // la page Scolarité les exclut symétriquement.
-    const formationOnlyIds = new Set(rows.filter((row) => row.formationOnly).map((row) => row.studentId))
-    // Chaque versement (avance ou solde) compte le jour où il a été reçu.
-    const feePayments = registrationFeeCashPayments(registrationFees, (studentId) => formationOnlyIds.has(studentId))
-    return [...formationPayments, ...feePayments]
-  }, [paymentsByEnrollment, studentIdByEnrollment, registrationFees, rows])
+  const allPayments = useMemo(() => [...formationPayments, ...registrationPayments], [formationPayments, registrationPayments])
 
   const scopedPayments = useMemo(
     () => (isCenterWide ? allPayments : allPayments.filter((payment) => payment.paid_by === user?.id)),
     [allPayments, isCenterWide, user?.id]
   )
 
-  const stats = useMemo(() => {
-    const totalCollected = scopedPayments
-      .filter((payment) => accountingDayBucket(payment.paid_at) === currentDayKey)
-      .reduce((sum, payment) => sum + toNumber(payment.amount), 0)
-
-    // Un élève inscrit à deux formations ne compte qu'une fois.
-    const monthPrefix = currentDayKey.slice(0, 7)
-    const studentIds = new Set()
-    // monthReceived : formations reçues ce mois-ci (date de réception), avances
-    // et rattrapages compris. monthForMonth : tout ce qui a été payé POUR ce
-    // mois, quel que soit le jour du versement ; il peut dépasser monthReceived.
-    // Sans les frais d'inscription, qui ne règlent aucun mois.
-    let monthReceived = 0
-    let monthForMonth = 0
-    for (const payment of scopedPayments) {
-      const receivedThisMonth = accountingDayBucket(payment.paid_at).slice(0, 7) === monthPrefix
-      if (receivedThisMonth) studentIds.add(payment.student_id)
-      if (String(payment.id).startsWith('registration-')) continue
-      const amount = toNumber(payment.amount)
-      if (receivedThisMonth) monthReceived += amount
-      if (normalizeMonthKey(payment.month) === `${monthPrefix}-01`) monthForMonth += amount
-    }
-
-    const dueTotal = rows
-      .filter((row) => row.active)
-      .reduce((sum, row) => sum + toNumber(row.monthlyPrice), 0)
-
-    return { totalCollected, billed: studentIds.size, dueTotal, monthReceived, monthForMonth }
-  }, [scopedPayments, rows, currentDayKey])
+  const dayTotal = useMemo(
+    () =>
+      scopedPayments
+        .filter((payment) => accountingDayBucket(payment.paid_at) === currentDayKey)
+        .reduce((sum, payment) => sum + toNumber(payment.amount), 0),
+    [scopedPayments, currentDayKey]
+  )
+  // Chiffres du mois consulté : calcul partagé avec le Tableau de bord.
+  const monthCash = useMemo(
+    () => ({ formation: receivedIn(formationPayments, statsMonthKey), registration: receivedIn(registrationPayments, statsMonthKey) }),
+    [formationPayments, registrationPayments, statsMonthKey]
+  )
+  const monthSummary = useMemo(() => formationMonthSummary(formationData, statsMonthKey), [formationData, statsMonthKey])
+  const mySettledCount = useMemo(
+    () =>
+      new Set(
+        formationPayments
+          .filter((p) => p.paid_by === user?.id && normalizeMonthKey(p.month) === statsMonthKey && monthSummary.settled.has(p.student_id))
+          .map((p) => p.student_id)
+      ).size,
+    [formationPayments, user?.id, statsMonthKey, monthSummary]
+  )
+  const statsMonthLabel = monthLabelOf(statsMonthKey)
 
   const shown = useMemo(
     () =>
@@ -277,7 +286,8 @@ export default function FormationFeesPage() {
         }
         return {
           id: studentId,
-          name: first?.studentName || 'Élève supprimé',
+          // Sans formation (inscription seule) : le nom vient du versement.
+          name: first?.studentName || list.find((payment) => payment.studentName)?.studentName || 'Élève supprimé',
           code: first?.code || '',
           registrationDate: first?.registrationDate || '',
           lines,
@@ -454,10 +464,16 @@ export default function FormationFeesPage() {
         <div className="fees-toolbar">
           <label className="fees-year-select">
             <span>Année scolaire</span>
-            <select value={schoolYearStart} onChange={(e) => setSchoolYearStart(e.target.value)}>
+            <select value={schoolYearStart} onChange={(e) => changeSchoolYear(e.target.value)}>
               {schoolYearOptions().map((option) => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
+            </select>
+          </label>
+          <label className="fees-year-select">
+            <span>Mois consulté</span>
+            <select value={statsMonthKey} onChange={(e) => setStatsMonthKey(e.target.value)}>
+              {schoolMonths.map((month) => <option key={month.key} value={month.key}>{month.label}</option>)}
             </select>
           </label>
           <div className="fees-view-switch">
@@ -468,27 +484,36 @@ export default function FormationFeesPage() {
 
         <section className="fee-stats">
           <article>
-            <span>{isCenterWide ? "Total encaissé aujourd'hui" : "Mes encaissements aujourd'hui"}</span>
-            <strong>{stats.totalCollected.toLocaleString('fr-FR')} DH</strong>
+            <span>{isCenterWide ? "Encaissé aujourd'hui" : "Mes encaissements aujourd'hui"}</span>
+            <strong>{dayTotal.toLocaleString('fr-FR')} DH</strong>
+            <small className="fee-stat-sub">Formations et frais d’inscription « formation seule »</small>
             <i className="fee-stat-icon fee-stat-icon--green"><TrendingUp size={20} /></i>
           </article>
           {isCenterWide && (
             <article>
-              <span>Encaissé ce mois</span>
-              <strong>{stats.monthReceived.toLocaleString('fr-FR')} DH</strong>
-              <small className="fee-stat-sub">Payé pour ce mois : {stats.monthForMonth.toLocaleString('fr-FR')} DH</small>
+              <span>Encaissé en {statsMonthLabel}</span>
+              <strong>{(monthCash.formation + monthCash.registration).toLocaleString('fr-FR')} DH</strong>
+              <small className="fee-stat-sub">
+                Formations {monthCash.formation.toLocaleString('fr-FR')} DH · Inscription {monthCash.registration.toLocaleString('fr-FR')} DH
+              </small>
               <i className="fee-stat-icon fee-stat-icon--green"><Banknote size={20} /></i>
             </article>
           )}
           <article>
-            <span>{isCenterWide ? 'Élèves encaissés ce mois' : 'Mes élèves encaissés ce mois'}</span>
-            <strong>{stats.billed}</strong>
-            <i className="fee-stat-icon"><Users size={20} /></i>
+            <span>Reste à payer pour {statsMonthLabel}</span>
+            <strong>{monthSummary.remaining.toLocaleString('fr-FR')} DH</strong>
+            {isCenterWide && (
+              <small className="fee-stat-sub">
+                Payé {monthSummary.paid.toLocaleString('fr-FR')} DH sur {monthSummary.expected.toLocaleString('fr-FR')} DH attendus
+              </small>
+            )}
+            <i className="fee-stat-icon"><Wallet size={20} /></i>
           </article>
           <article>
-            <span>Dû mensuel formations</span>
-            <strong>{stats.dueTotal.toLocaleString('fr-FR')} DH</strong>
-            <i className="fee-stat-icon"><Wallet size={20} /></i>
+            <span>{isCenterWide ? 'Élèves ayant tout réglé' : 'Mes élèves encaissés'} — {statsMonthLabel}</span>
+            <strong>{isCenterWide ? monthSummary.settled.size : mySettledCount}</strong>
+            {isCenterWide && <small className="fee-stat-sub">sur {monthSummary.billable.size} élève{monthSummary.billable.size > 1 ? 's' : ''} à facturer</small>}
+            <i className="fee-stat-icon"><Users size={20} /></i>
           </article>
         </section>
 

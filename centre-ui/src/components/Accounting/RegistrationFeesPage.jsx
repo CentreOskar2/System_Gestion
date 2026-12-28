@@ -16,6 +16,7 @@ import {
   monthLabelOf,
   schoolYearLabel,
   schoolYearOptions,
+  schoolYearStartOfMonth,
 } from './monthUtils'
 import { initials } from '../Students/utils/studentHelpers'
 import './FeesPage.css'
@@ -87,8 +88,8 @@ export default function RegistrationFeesPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const [schoolYearStart, setSchoolYearStart] = useState(String(currentMonthKey().slice(0, 4)))
-  const [month, setMonth] = useState(() => defaultMonthFor(currentMonthKey().slice(0, 4)))
+  const [schoolYearStart, setSchoolYearStart] = useState(() => String(schoolYearStartOfMonth(currentMonthKey())))
+  const [month, setMonth] = useState(() => defaultMonthFor(schoolYearStartOfMonth(currentMonthKey())))
   const [cycleFilter, setCycleFilter] = useState('')
   const [levelFilter, setLevelFilter] = useState('')
   // Liste ouverte au clic sur un KPI : 'paid', 'unpaid' ou null.

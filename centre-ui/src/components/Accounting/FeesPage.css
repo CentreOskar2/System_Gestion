@@ -1261,3 +1261,10 @@
   border-color: #f5c2c7;
   color: #d6293e;
 }
+
+/* Le titre d'une carte ne passe pas sous son icône. */
+.fee-stats article:has(> .fee-stat-icon) > span { padding-right: 54px; }
+/* Quatre cartes : deux rangées de deux plutôt que trois et une seule. */
+@media (min-width: 901px) {
+  .fee-stats:has(> article:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

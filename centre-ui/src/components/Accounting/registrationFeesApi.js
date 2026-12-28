@@ -320,7 +320,7 @@ export async function fetchRegistrationFeeRefunds() {
   const { data, error } = await fetchAllRows(() =>
     supabase
       .from('registration_fee_refunds')
-      .select('id, student_id, amount, comment, refunded_at, refunded_by, students(first_name, last_name, branch_id)')
+      .select('id, student_id, amount, comment, refunded_at, refunded_by, students(first_name, last_name, branch_id, level_id)')
       .order('refunded_at')
       .order('id')
   )
@@ -333,64 +333,54 @@ export async function fetchRegistrationFeeRefunds() {
     amount: toAmount(refund.amount),
     studentName: [refund.students?.first_name, refund.students?.last_name].filter(Boolean).join(' ') || 'Élève',
     branchId: refund.students?.branch_id || null,
+    hasLevel: Boolean(refund.students?.level_id),
   }))
 }
 
-// Versements des frais d'inscription comme encaissements de caisse, pour les
-// pages qui les additionnent aux mensualités (tableau de bord, résultat net) :
-// chaque versement compte dans le mois où il a été reçu, chaque
-// remboursement est retiré du mois où il a été rendu.
+// Versements des frais d'inscription comme encaissements de caisse, toutes années
+// scolaires confondues : chaque versement compte le jour où il a été reçu,
+// chaque remboursement est retiré du jour où il a été rendu. Seule source des
+// frais d'inscription pour la caisse, le tableau de bord et le bénéfice net.
 export async function fetchRegistrationFeeRevenue() {
   const [{ data, error }, refunds] = await Promise.all([
     fetchAllRows(() =>
-      supabase.from('registration_fee_payments').select('id, student_id, amount, paid_at').order('paid_at').order('id')
+      supabase
+        .from('registration_fee_payments')
+        .select('id, student_id, amount, paid_at, paid_by, students(first_name, last_name, branch_id, level_id)')
+        .order('paid_at')
+        .order('id')
     ),
     fetchRegistrationFeeRefunds(),
   ])
   if (error) throw new Error(error.message)
   return [
     ...(data || []).map((payment) => ({
+      id: `registration-${payment.id}`,
       student_id: payment.student_id,
       amount: toAmount(payment.amount),
       status: 'paid',
       month: `${accountingDayBucket(payment.paid_at).slice(0, 7)}-01`,
+      paid_at: payment.paid_at,
+      paid_by: payment.paid_by || null,
+      label: "Frais d'inscription",
+      studentName: [payment.students?.first_name, payment.students?.last_name].filter(Boolean).join(' '),
+      branchId: payment.students?.branch_id || null,
+      hasLevel: Boolean(payment.students?.level_id),
     })),
     ...refunds.map((refund) => ({
+      id: `registration-refund-${refund.id}`,
       student_id: refund.student_id,
       amount: -refund.amount,
       status: 'paid',
       month: `${accountingDayBucket(refund.refunded_at).slice(0, 7)}-01`,
+      paid_at: refund.refunded_at,
+      paid_by: refund.refunded_by || null,
+      label: "Remboursement frais d'inscription",
+      studentName: refund.studentName,
+      branchId: refund.branchId,
+      hasLevel: refund.hasLevel,
     })),
   ]
-}
-
-// Versements d'une année, au format des encaissements de la caisse journalière.
-export function registrationFeeCashPayments(fees, keepStudent = () => true) {
-  return Object.values(fees || {})
-    .filter((fee) => keepStudent(fee.student_id))
-    .flatMap((fee) => [
-      ...(fee.payments || []).map((payment) => ({
-        id: `registration-${payment.id}`,
-        student_id: fee.student_id,
-        amount: payment.amount,
-        paid_at: payment.paid_at,
-        status: 'paid',
-        label: "Frais d'inscription",
-        // Encaisseur du versement, aligné sur le paid_by des mensualités.
-        paid_by: payment.paid_by || null,
-      })),
-      // Remboursement : retiré de la caisse du jour où il a été rendu, et de
-      // celle de la personne qui l'a rendu.
-      ...(fee.refunds || []).map((refund) => ({
-        id: `registration-refund-${refund.id}`,
-        student_id: fee.student_id,
-        amount: -refund.amount,
-        paid_at: refund.refunded_at,
-        status: 'paid',
-        label: "Remboursement frais d'inscription",
-        paid_by: refund.refunded_by || null,
-      })),
-    ])
 }
 
 // Ligne d'état des frais d'inscription sur le reçu d'inscription.

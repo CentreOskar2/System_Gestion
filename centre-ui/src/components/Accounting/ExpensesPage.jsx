@@ -7,7 +7,7 @@ import { supabase } from '../../supabaseClient'
 import { fetchAllRows } from '../../utils/fetchAllRows'
 import { useBranch } from '../../context/BranchContext'
 import { useAuth } from '../../context/AuthContext'
-import { accountingDayBucket, calendarMonthOptions, currentMonthKey, formatShortDate, schoolYearOptions } from './monthUtils'
+import { accountingDayBucket, calendarMonthOptions, currentMonthKey, formatShortDate, schoolYearOptions, schoolYearStartOfMonth } from './monthUtils'
 import { fetchRegistrationFeeRefunds } from './registrationFeesApi'
 import { fetchTeacherSalaries } from './salariesApi'
 import { fetchTeacherAdvances, indexAdvances } from './advancesApi'
@@ -53,7 +53,7 @@ function defaultFilters() {
   const key = currentMonthKey()
   return {
     month: String(Number(key.slice(5, 7))),
-    year: String(key.slice(0, 4)),
+    year: String(schoolYearStartOfMonth(key)),
   }
 }
 

@@ -2,48 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Coins, TrendingUp, Wallet } from 'lucide-react'
 import Header from '../shared/Header'
-import { supabase } from '../../supabaseClient'
-import { fetchAllRows } from '../../utils/fetchAllRows'
 import { useBranch } from '../../context/BranchContext'
-import { academicMonths, calendarMonthOptions, currentMonthKey, schoolYearOptions } from './monthUtils'
-import { fetchTuitionCashPayments, subscribeFeesCache } from './feesApi'
-import { computeTeacherSalaries, fetchSalaryContext } from './salariesApi'
-import { fetchFormationRevenue } from '../Formations/formationsApi'
-import { fetchRegistrationFeeRevenue } from './registrationFeesApi'
+import { academicMonths, calendarMonthOptions, currentMonthKey, schoolYearOptions, schoolYearStartOfMonth } from './monthUtils'
+import { subscribeFeesCache } from './feesApi'
+import { fetchProfitData, salaryRowsOf } from './profitApi'
+import { profitOf, UNASSIGNED_BRANCH } from './revenueSummary'
 import './NetProfitPage.css'
 
 const CHART_LABELS = ['Sept', 'Oct', 'Nov', 'Déc', 'Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août']
-const PAID_STATUSES = ['paid', 'validé']
-const UNASSIGNED = 'unassigned'
-
-const sum = (items, pick) => items.reduce((total, item) => total + (Number(pick(item)) || 0), 0)
-const sameMonth = (a, b) => String(a).slice(0, 7) === String(b).slice(0, 7)
-
-// `scope` vaut null pour le centre entier, un id de succursale, ou UNASSIGNED
-// pour ce qui n'est rattaché à aucune succursale active.
-function inScope(branchId, scope, knownBranchIds) {
-  if (!scope) return true
-  if (scope === UNASSIGNED) return !branchId || !knownBranchIds.has(branchId)
-  return branchId === scope
-}
-
-function aggregateFrom(d, monthKey, salaryRows, scope = null) {
-  const known = d.knownBranchIds
-  const ca = sum(
-    d.paidPayments.filter((p) => sameMonth(p.month, monthKey) && inScope(d.studentBranch[p.student_id], scope, known)),
-    (p) => p.amount
-  )
-  const charges = sum(
-    d.manualExpenses.filter((e) => sameMonth(e.month, monthKey) && inScope(e.branch_id, scope, known)),
-    (e) => e.amount
-  )
-  // Un professeur n'appartient a aucune succursale : sa paie est une charge du
-  // centre. Elle n'apparait donc que dans la vue globale et sur la ligne
-  // « Centre (sans succursale) », jamais imputee a une succursale donnee.
-  const salaries = scope && scope !== UNASSIGNED ? 0 : sum(salaryRows || [], (s) => s.amount)
-  return { ca, charges, salaries, net: ca - charges - salaries }
-}
-
 const format = (value) => `${Math.abs(Number(value) || 0).toLocaleString('fr-FR')} DH`
 const signed = (value) => `${value < 0 ? '-' : ''}${format(value)}`
 
@@ -131,10 +97,11 @@ export default function NetProfitPage() {
   const { selectedBranch } = useBranch()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const initialPeriod = currentMonthKey()
   const [selectedMonthNumber, setSelectedMonthNumber] = useState(() => String(Number(initialPeriod.slice(5, 7))))
-  const [selectedYear, setSelectedYear] = useState(() => initialPeriod.slice(0, 4))
+  const [selectedYear, setSelectedYear] = useState(() => String(schoolYearStartOfMonth(initialPeriod)))
 
   // An academic year begins in September: Jan–Aug belong to its following calendar year.
   const selectedCalendarYear = Number(selectedYear) + (Number(selectedMonthNumber) < 9 ? 1 : 0)
@@ -148,61 +115,16 @@ export default function NetProfitPage() {
     let cancelled = false
 
     async function load() {
-      const studentsQuery = () => {
-        const query = supabase.from('students').select('id, branch_id').order('id')
-        return branchFilter ? query.eq('branch_id', branchFilter) : query
-      }
-      const expensesQuery = () => {
-        const query = supabase.from('expenses').select('branch_id, month, amount, type').order('id')
-        return branchFilter ? query.eq('branch_id', branchFilter) : query
-      }
-      // Tables qui dépassent 1000 lignes : lues par pages (voir fetchAllRows).
-      const [paymentsRes, studentsRes, expensesRes, branchesRes, feesRes, salaryContext, formationRevenue] = await Promise.all([
-        // Scolarité réellement encaissée (voir fetchTuitionCashPayments).
-        fetchTuitionCashPayments().then((data) => ({ data })),
-        fetchAllRows(studentsQuery),
-        fetchAllRows(expensesQuery),
-        supabase.from('branches').select('id, name, status'),
-        fetchRegistrationFeeRevenue(),
-        fetchSalaryContext(),
-        fetchFormationRevenue(),
-      ])
-      if (cancelled) return
-
-      const studentBranch = Object.fromEntries((studentsRes.data || []).map((s) => [s.id, s.branch_id]))
-
-      // Registration fees count toward the month they were actually cashed in —
-      // each installment (advance or balance) in its own month.
-      const paidRegistrationFees = feesRes
-
-      // Les encaissements de formation sont une recette du centre au même titre
-      // que la scolarité. Sans eux, le salaire du professeur de formation entrait
-      // en charge sans que sa recette entre en face : le résultat était faussé.
-      let paidPayments = [
-        ...(paymentsRes.data || []).filter((p) => PAID_STATUSES.includes(p.status)),
-        ...paidRegistrationFees,
-        ...formationRevenue,
-      ]
-      // Les charges de type « Auto » sont les salaires validés : elles sont
-      // déjà portées par le calcul de paie, les compter ici les doublerait.
-      let manualExpenses = (expensesRes.data || []).filter((e) => e.type !== 'Auto')
-      if (branchFilter) {
-        paidPayments = paidPayments.filter((p) => studentBranch[p.student_id] === branchFilter)
-        manualExpenses = manualExpenses.filter((e) => e.branch_id === branchFilter)
-      }
-
-      const activeBranches = (branchesRes.data || []).filter((b) => b.status === 'active')
-
-      if (!cancelled) {
-        setData({
-          paidPayments,
-          manualExpenses,
-          studentBranch,
-          salaryContext,
-          activeBranches,
-          knownBranchIds: new Set(activeBranches.map((b) => b.id)),
-        })
-        setLoading(false)
+      try {
+        const next = await fetchProfitData(branchFilter)
+        if (cancelled) return
+        setData(next)
+        setError('')
+      } catch (err) {
+        console.error(err)
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
 
@@ -219,37 +141,26 @@ export default function NetProfitPage() {
     [selectedYear]
   )
 
-  // Paie due pour un mois : le montant figé si elle a été validée, le calcul en
-  // cours sinon. Le contexte est rejoué en mémoire, sans requête supplémentaire.
   const salariesByMonth = useMemo(() => {
-    if (!data?.salaryContext) return {}
     const keys = new Set([selectedMonth, ...chartMonths.map((m) => m.key)])
-    const result = {}
-    for (const key of keys) {
-      const { teachers } = computeTeacherSalaries(data.salaryContext, key)
-      result[key.slice(0, 7)] = teachers.map((t) => ({
-        branch_id: t.branch_id,
-        amount: Number(t.effectiveAmount) || 0,
-      }))
-    }
-    return result
+    return Object.fromEntries([...keys].map((key) => [key.slice(0, 7), salaryRowsOf(data, key)]))
   }, [data, selectedMonth, chartMonths])
 
   const salaryRowsFor = (monthKey) => salariesByMonth[String(monthKey).slice(0, 7)] || []
 
   const points = useMemo(
-    () => (data ? chartMonths.map((m) => ({ ...m, ...aggregateFrom(data, m.key, salaryRowsFor(m.key)) })) : []),
+    () => (data ? chartMonths.map((m) => ({ ...m, ...profitOf(data, m.key, salaryRowsFor(m.key)) })) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, chartMonths, salariesByMonth]
   )
 
-  const current = data ? { key: selectedMonth, ...aggregateFrom(data, selectedMonth, salaryRowsFor(selectedMonth)) } : null
+  const current = data ? { key: selectedMonth, ...profitOf(data, selectedMonth, salaryRowsFor(selectedMonth)) } : null
 
   const branches = useMemo(() => {
     if (!data) return []
     const salaryRows = salaryRowsFor(selectedMonth)
     const withMargin = (scope, id, name) => {
-      const totals = aggregateFrom(data, selectedMonth, salaryRows, scope)
+      const totals = profitOf(data, selectedMonth, salaryRows, scope)
       return {
         id,
         name,
@@ -259,14 +170,12 @@ export default function NetProfitPage() {
         margin: totals.ca > 0 ? Math.round((totals.net / totals.ca) * 100) : null,
       }
     }
-    const rows = data.activeBranches
-      .filter((b) => (branchFilter ? b.id === branchFilter : true))
-      .map((b) => withMargin(b.id, b.id, b.name))
+    const rows = data.activeBranches.map((b) => withMargin(b.id, b.id, b.name))
 
     // Ce qui n'est rattaché à aucune succursale active (loyer du centre,
     // succursale fermée…) : sans cette ligne, le tableau ne totalise pas le KPI.
     if (!branchFilter) {
-      const orphan = withMargin(UNASSIGNED, UNASSIGNED, 'Centre (sans succursale)')
+      const orphan = withMargin(UNASSIGNED_BRANCH, UNASSIGNED_BRANCH, 'Centre (sans succursale)')
       if (orphan.ca || orphan.charges || orphan.salaries) rows.push(orphan)
     }
     return rows
@@ -310,7 +219,8 @@ export default function NetProfitPage() {
           <Link to="/accounting/expenses">Charges</Link>
           <Link className="active" to="/accounting/profit">Bénéfice net</Link>
         </nav>
-        {loading || !data ? (
+        {error && <div className="fees-error">Erreur : {error}</div>}
+        {!data && error ? null : loading || !data ? (
           <div className="fees-loading">Calcul du bénéfice net...</div>
         ) : (
           <>
@@ -335,12 +245,12 @@ export default function NetProfitPage() {
             <section className="profit-formula">
               <span>FORMULE</span>
               <p>
-                <b>CA encaissé</b> − <em>Charges</em> − <em>Salaires Profs (validés + en attente)</em> = <strong>Bénéfice net</strong>
+                <b>CA du mois</b> (mensualités payées pour ce mois + inscriptions reçues) − <em>Charges</em> − <em>Salaires Profs (validés + en attente)</em> = <strong>Bénéfice net</strong>
               </p>
             </section>
             <section className="profit-stats">
               <article>
-                <span>CA encaissé du mois</span>
+                <span>CA du mois</span>
                 <strong className="positive">{format(current.ca)}</strong>
                 <i><TrendingUp size={22} /></i>
               </article>
@@ -363,7 +273,7 @@ export default function NetProfitPage() {
                   <thead>
                     <tr>
                       <th>Succursale</th>
-                      <th>CA encaissé</th>
+                      <th>CA du mois</th>
                       <th>Charges</th>
                       <th>Salaires</th>
                       <th>Bénéfice net</th>

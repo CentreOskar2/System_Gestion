@@ -14,8 +14,9 @@ export function formatShortDate(value) {
   return year && month && day ? `${day}/${month}/${year}` : '—'
 }
 
+// L'année en cours, jamais avant la première année du centre dans l'application.
 export function academicYearStart() {
-  return ACADEMIC_YEAR
+  return Math.max(ACADEMIC_YEAR, currentSchoolYearStart())
 }
 
 export function schoolYearLabel(startYear) {
@@ -28,6 +29,13 @@ export function schoolYearLabel(startYear) {
 export function schoolYearStartOf(label) {
   const match = /^(\d{4})/.exec(String(label || '').trim())
   return match ? Number(match[1]) : null
+}
+
+// Année scolaire d'un mois : « 2027-01-01 » est dans 2026-2027, donc 2026. Prendre
+// les quatre premiers chiffres du mois ouvrait les pages sur 2027-2028 dès janvier.
+export function schoolYearStartOfMonth(monthKey) {
+  const [year, month] = String(monthKey).split('-').map(Number)
+  return month >= 9 ? year : year - 1
 }
 
 export function schoolYearOptions(referenceStart = academicYearStart(), span = 4) {

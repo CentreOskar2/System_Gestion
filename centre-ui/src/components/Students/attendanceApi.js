@@ -222,7 +222,7 @@ export async function fetchDayEvents(date) {
   const { data, error } = await fetchAllRows(() =>
     supabase
       .from('student_events')
-      .select('student_id, group_id, subject_id, event_type, event_date, detail, created_at, created_by, parents_notified_at, students!inner(first_name, last_name, phone), subjects(name), groups(name)')
+      .select('student_id, group_id, subject_id, event_type, event_date, detail, created_at, created_by, parents_notified_at, students!inner(first_name, last_name, phone1), subjects(name), groups(name)')
       .eq('event_date', date)
       .order('student_id')
       .order('event_type')
@@ -235,7 +235,7 @@ export async function fetchDayEvents(date) {
     ...event,
     created_at: event.created_at || '',
     studentName: `${event.students.first_name || ''} ${event.students.last_name || ''}`.trim(),
-    phone: event.students.phone || '',
+    phone: event.students.phone1 || '',
     subjectName: event.subjects?.name || '',
     groupName: event.groups?.name || '',
     authorName: authors[event.created_by] || '',

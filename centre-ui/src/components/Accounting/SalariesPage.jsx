@@ -10,7 +10,7 @@ import SalaryJournalPdf from '../pdf/SalaryJournalPdf'
 import { supabase } from '../../supabaseClient'
 import { useBranch } from '../../context/BranchContext'
 import { reserveWhatsAppWindow, waPhoneNumber, WHATSAPP_BLOCKED_MESSAGE } from './delinquenciesApi'
-import { calendarMonthOptions, currentMonthKey, formatShortDate, monthLabelOf, schoolYearOptions } from './monthUtils'
+import { calendarMonthOptions, currentMonthKey, formatShortDate, monthLabelOf, schoolYearOptions, schoolYearStartOfMonth } from './monthUtils'
 import { fetchTeacherSalaries } from './salariesApi'
 import { fixedSalaryOf, isMissingColumn, netToPay, salaryDetailNote, salarySnapshotOf } from './salaryUtils'
 import './SalariesPage.css'
@@ -254,7 +254,7 @@ export default function SalariesPage() {
   const [loading, setLoading] = useState(true)
   const initialPeriod = currentMonthKey()
   const [selectedMonthNumber, setSelectedMonthNumber] = useState(() => String(Number(initialPeriod.slice(5, 7))))
-  const [selectedYear, setSelectedYear] = useState(() => initialPeriod.slice(0, 4))
+  const [selectedYear, setSelectedYear] = useState(() => String(schoolYearStartOfMonth(initialPeriod)))
   const [notice, setNotice] = useState(null)
   const [query, setQuery] = useState('')
   const [missingDetails, setMissingDetails] = useState(false)

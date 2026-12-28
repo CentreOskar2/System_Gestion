@@ -189,3 +189,41 @@
     justify-content: center;
   }
 }
+
+/* Six indicateurs : deux rangées de trois sur ordinateur. */
+@media (min-width: 1000px) {
+  .metrics-grid.db-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ---------- Répartition par cycle ---------- */
+.db-cycles { min-width: 0; }
+.db-cycles__scroll { overflow-x: auto; margin-top: 14px; }
+.db-cycles table { width: 100%; min-width: 880px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.db-cycles th,
+.db-cycles td {
+  padding: 11px 12px;
+  border-bottom: 1px solid #e6ebf2;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  color: #1d2433;
+}
+.db-cycles thead th { color: #5c6b7f; font-size: 0.78rem; font-weight: 700; }
+.db-cycles th:first-child,
+.db-cycles td:first-child { text-align: left; }
+.db-cycles tbody th { font-weight: 600; }
+.db-cycles tbody tr.is-selected > * { background: #eef3ff; }
+.db-cycles tbody button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2f55d4;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.db-cycles tbody button:hover { text-decoration: underline; }
+.db-cycles .is-common > * { color: #5c6b7f; }
+.db-cycles .is-negative { color: #d92036; }
+.db-cycles tfoot > tr > * { border-bottom: 0; border-top: 2px solid #cfd8e5; font-weight: 800; }
+.db-cycles__note { margin: 12px 0 0; font-size: 0.82rem; line-height: 1.5; color: #5c6b7f; }

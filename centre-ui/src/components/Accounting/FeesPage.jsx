@@ -22,9 +22,11 @@ import {
   schoolYearOptions,
   schoolYearLabel,
   currentMonthKey,
+  schoolYearStartOfMonth,
 } from './monthUtils'
 import { fetchAppSettings } from '../../appSettings'
-import { fetchRegistrationFees, recordRegistrationFeePayment, registrationFeeCashPayments } from './registrationFeesApi'
+import { fetchRegistrationFees, fetchRegistrationFeeRevenue, recordRegistrationFeePayment } from './registrationFeesApi'
+import { receivedIn, registrationCashOf, tuitionCashPayments, tuitionMonthSummary } from './revenueSummary'
 import RegistrationFeeModal from './RegistrationFeeModal'
 import RegistrationFeeBadge from './RegistrationFeeBadge'
 import { blockSharesOf, forfaitMonthStatus, isSegmentedPayment as isSegmentedPaymentOf, localMonthKey, monthBalanceOf, monthCoverageOf } from './tuitionCoverage'
@@ -483,7 +485,7 @@ export default function FeesPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const [schoolYearStart, setSchoolYearStart] = useState(String(currentMonthKey().slice(0, 4)))
+  const [schoolYearStart, setSchoolYearStart] = useState(() => String(schoolYearStartOfMonth(currentMonthKey())))
   const [activeView, setActiveView] = useState('calendar')
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
@@ -494,6 +496,7 @@ export default function FeesPage() {
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [appSettings, setAppSettings] = useState(null)
   const [registrationFees, setRegistrationFees] = useState({})
+  const [registrationCash, setRegistrationCash] = useState([])
   const [feeModal, setFeeModal] = useState(null)
   const [feeReceipt, setFeeReceipt] = useState(null)
   // Mois consulté pour les cartes de synthèse (Élèves encaissés / Dû mensuel) :
@@ -502,7 +505,7 @@ export default function FeesPage() {
   // du jour, indépendant de ce filtre.
   const [statsMonthIndex, setStatsMonthIndex] = useState(() => {
     const key = currentMonthKey()
-    const index = buildSchoolMonths(key.slice(0, 4)).findIndex((m) => m.key === key)
+    const index = buildSchoolMonths(schoolYearStartOfMonth(key)).findIndex((m) => m.key === key)
     return index >= 0 ? index : 0
   })
   const [paidSelection, setPaidSelection] = useState([])
@@ -601,30 +604,37 @@ export default function FeesPage() {
     }
   }, [schoolYearKeyLabel])
 
-  // Un élève sans niveau scolaire ne figure pas dans ce calendrier : ses frais
-  // d'inscription se règlent et se comptent sur la page Frais de formation.
-  // Les exclure ici est ce qui évite de compter la même somme deux fois.
-  const visibleStudentIds = useMemo(
-    () => new Set(students.filter((student) => student.level_id).map((student) => student.id)),
-    [students]
-  )
+  // Caisse des frais d'inscription, relue quand ils changent (versement enregistré).
+  useEffect(() => {
+    let active = true
+    fetchRegistrationFeeRevenue()
+      .then((rows) => {
+        if (active) setRegistrationCash(rows)
+      })
+      .catch((err) => {
+        console.error(err)
+        if (active) setError(err.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [registrationFees])
 
-  // Paid registration fees are cash-ins like any other: they feed the day's totals
-  // and the daily archive alongside monthly tuition payments. Keep only payments
-  // belonging to students shown for the selected branch.
-  //
-  // Les mensualités sont les encaissements réels (voir fetchFeesData,
-  // cashPayments) : une somme reçue un jour reste comptée ce jour-là, quoi
-  // qu'on modifie ensuite sur l'élève (matières, date d'inscription...).
-  const allPayments = useMemo(() => {
-    // Chaque versement (avance ou solde) compte le jour où il a été reçu.
-    const feePayments = registrationFeeCashPayments(registrationFees)
-    return [...cashPayments, ...feePayments].filter(
-      (payment) =>
-        visibleStudentIds.has(payment.student_id) &&
-        (payment.status === 'paid' || payment.status === 'validé')
-    )
-  }, [cashPayments, registrationFees, visibleStudentIds])
+  const feesData = useMemo(
+    () => ({ students, paymentsByStudent, paymentSubjectsByStudent, cashPayments, catalog }),
+    [students, paymentsByStudent, paymentSubjectsByStudent, cashPayments, catalog]
+  )
+  // Caisse de cette page : les mensualités réellement reçues (voir fetchFeesData,
+  // cashPayments : une somme reste comptée le jour où elle a été reçue, quoi
+  // qu'on modifie ensuite sur l'élève) et les frais d'inscription des élèves qui
+  // ont un niveau scolaire. Ceux des élèves « formation seule » sont sur la page
+  // Frais de formation : les deux pages additionnées font le total du centre.
+  const tuitionPayments = useMemo(() => tuitionCashPayments(feesData), [feesData])
+  const registrationPayments = useMemo(
+    () => registrationCashOf(registrationCash, selectedBranch).tuition,
+    [registrationCash, selectedBranch]
+  )
+  const allPayments = useMemo(() => [...tuitionPayments, ...registrationPayments], [tuitionPayments, registrationPayments])
 
   // Portée des encaissements : un rôle « centre » voit toute la caisse, les autres
   // ne voient que ce qu'ils ont eux-mêmes validé. C'est un filtre d'affichage :
@@ -665,59 +675,24 @@ export default function FeesPage() {
     () => scopedPayments.filter((payment) => normalizeDateKey(payment.paid_at || payment.month) === currentDayKey),
     [scopedPayments, currentDayKey]
   )
-  // Élèves ayant réglé le mois sélectionné (passé, courant, ou avance sur un
-  // mois à venir), dédoublonnés : un élève qui règle deux mensualités le même
-  // mois ne compte qu'une fois. Basé sur le mois FACTURÉ (payment.month), pas
-  // sur la date de paiement : une avance payée aujourd'hui pour décembre
-  // compte bien pour décembre.
-  // Compté sur les mois intégralement réglés (student_payments), comme avant :
-  // un élève qui n'a payé qu'une partie de ses matières n'est pas « encaissé ».
-  const selectedMonthCollectedStudents = useMemo(() => {
-    const studentIds = new Set()
-    for (const payment of payments) {
-      if (!visibleStudentIds.has(payment.student_id)) continue
-      if (payment.status !== 'paid' && payment.status !== 'validé') continue
-      if (!isCenterWide && payment.paid_by !== user?.id) continue
-      if (payment.month && normalizeMonthKey(payment.month) === statsMonthKey) studentIds.add(payment.student_id)
-    }
-    return studentIds.size
-  }, [payments, visibleStudentIds, isCenterWide, user?.id, statsMonthKey])
-  // Le dû mensuel reste une prévision à l'échelle du centre : il ne dépend d'aucun
-  // encaissement, donc d'aucun utilisateur.
-  const selectedMonthBillableStudents = useMemo(
-    () =>
-      students.filter(
-        (student) => student.active && isEnrolledInMonth(student, statsMonthKey)
-      ),
-    [students, statsMonthKey]
+  // Chiffres du mois consulté : calcul partagé avec le Tableau de bord.
+  const monthCash = useMemo(
+    () => ({ tuition: receivedIn(tuitionPayments, statsMonthKey), registration: receivedIn(registrationPayments, statsMonthKey) }),
+    [tuitionPayments, registrationPayments, statsMonthKey]
   )
-  // received : mensualités reçues pendant le mois consulté (date de
-  // réception), avances sur les mois suivants et rattrapages compris.
-  // forMonth : tout ce qui a été payé POUR ce mois, quel que soit le jour du
-  // versement (une avance reçue le mois d'avant y compte) ; il peut donc
-  // dépasser received. Sans les frais d'inscription, qui ne règlent aucun mois.
-  const monthCash = useMemo(() => {
-    const monthPrefix = statsMonthKey.slice(0, 7)
-    let received = 0
-    let forMonth = 0
-    for (const payment of cashPayments) {
-      if (!visibleStudentIds.has(payment.student_id)) continue
-      if (payment.status !== 'paid' && payment.status !== 'validé') continue
-      const amount = toNumber(payment.amount)
-      if (normalizeDateKey(payment.paid_at || payment.month).slice(0, 7) === monthPrefix) received += amount
-      if (payment.month === statsMonthKey) forMonth += amount
-    }
-    return { received, forMonth }
-  }, [cashPayments, visibleStudentIds, statsMonthKey])
-  const stats = useMemo(() => {
-    const totalCollected = currentDayPayments.reduce((sum, payment) => sum + toNumber(payment.amount), 0)
-    const monthlyDue = selectedMonthBillableStudents.reduce((sum, student) => sum + toNumber(student.du_mois), 0)
-    return {
-      totalCollected,
-      billed: selectedMonthCollectedStudents,
-      dueTotal: monthlyDue,
-    }
-  }, [currentDayPayments, selectedMonthBillableStudents, selectedMonthCollectedStudents])
+  const monthSummary = useMemo(() => tuitionMonthSummary(feesData, statsMonthKey), [feesData, statsMonthKey])
+  // Une secrétaire voit les élèves dont elle a elle-même complété le mois.
+  const mySettledCount = useMemo(
+    () =>
+      new Set(
+        payments
+          .filter((p) => p.paid_by === user?.id && normalizeMonthKey(p.month) === statsMonthKey && monthSummary.settled.has(p.student_id))
+          .map((p) => p.student_id)
+      ).size,
+    [payments, user?.id, statsMonthKey, monthSummary]
+  )
+  const dayTotal = useMemo(() => currentDayPayments.reduce((sum, payment) => sum + toNumber(payment.amount), 0), [currentDayPayments])
+  const statsMonthLabel = schoolMonths[statsMonthIndex]?.label
 
   // Un élève au forfait ou sans matière propre (ex. classes de Coran facturées
   // en bloc) garde l'affichage à un seul rond, comme avant. Les autres sont
@@ -1904,27 +1879,36 @@ export default function FeesPage() {
         </div>
         <section className="fee-stats">
           <article>
-            <span>{isCenterWide ? "Total encaissé aujourd'hui" : "Mes encaissements aujourd'hui"}</span>
-            <strong>{stats.totalCollected.toLocaleString('fr-FR')} DH</strong>
+            <span>{isCenterWide ? "Encaissé aujourd'hui" : "Mes encaissements aujourd'hui"}</span>
+            <strong>{dayTotal.toLocaleString('fr-FR')} DH</strong>
+            <small className="fee-stat-sub">Mensualités et frais d’inscription</small>
             <i className="fee-stat-icon fee-stat-icon--green"><TrendingUp size={20} /></i>
           </article>
           {isCenterWide && (
             <article>
-              <span>Encaissé — {schoolMonths[statsMonthIndex]?.label}</span>
-              <strong>{monthCash.received.toLocaleString('fr-FR')} DH</strong>
-              <small className="fee-stat-sub">Payé pour ce mois : {monthCash.forMonth.toLocaleString('fr-FR')} DH</small>
+              <span>Encaissé en {statsMonthLabel}</span>
+              <strong>{(monthCash.tuition + monthCash.registration).toLocaleString('fr-FR')} DH</strong>
+              <small className="fee-stat-sub">
+                Mensualités {monthCash.tuition.toLocaleString('fr-FR')} DH · Inscription {monthCash.registration.toLocaleString('fr-FR')} DH
+              </small>
               <i className="fee-stat-icon fee-stat-icon--green"><Banknote size={20} /></i>
             </article>
           )}
           <article>
-            <span>{isCenterWide ? 'Élèves encaissés' : 'Mes élèves encaissés'} — {schoolMonths[statsMonthIndex]?.label}</span>
-            <strong>{stats.billed}</strong>
-            <i className="fee-stat-icon"><Users size={20} /></i>
+            <span>Reste à payer pour {statsMonthLabel}</span>
+            <strong>{monthSummary.remaining.toLocaleString('fr-FR')} DH</strong>
+            {isCenterWide && (
+              <small className="fee-stat-sub">
+                Payé {monthSummary.paid.toLocaleString('fr-FR')} DH sur {monthSummary.expected.toLocaleString('fr-FR')} DH attendus
+              </small>
+            )}
+            <i className="fee-stat-icon"><Wallet size={20} /></i>
           </article>
           <article>
-            <span>Dû mensuel — {schoolMonths[statsMonthIndex]?.label}</span>
-            <strong>{stats.dueTotal.toLocaleString('fr-FR')} DH</strong>
-            <i className="fee-stat-icon"><Wallet size={20} /></i>
+            <span>{isCenterWide ? 'Élèves ayant tout réglé' : 'Mes élèves encaissés'} — {statsMonthLabel}</span>
+            <strong>{isCenterWide ? monthSummary.settled.size : mySettledCount}</strong>
+            {isCenterWide && <small className="fee-stat-sub">sur {monthSummary.billable.size} élève{monthSummary.billable.size > 1 ? 's' : ''} à facturer</small>}
+            <i className="fee-stat-icon"><Users size={20} /></i>
           </article>
         </section>
         {error && <div className="fees-error">Erreur : {error}</div>}

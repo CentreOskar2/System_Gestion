@@ -6,12 +6,17 @@ import { MenuSelect } from '../shared/Menu'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { supabase } from '../../supabaseClient'
-import { fetchAllRows } from '../../utils/fetchAllRows'
 import { buildDebtors } from '../Accounting/delinquenciesApi'
 import { fetchFeesData, subscribeFeesCache } from '../Accounting/feesApi'
 import { academicYearStart, currentMonthKey, monthLabelOf } from '../Accounting/monthUtils'
-import { fetchFormationFeesData, fetchFormationRevenue } from '../Formations/formationsApi'
+import { fetchFormationFeesData } from '../Formations/formationsApi'
 import { fetchRegistrationFeeRevenue } from '../Accounting/registrationFeesApi'
+import { fetchProfitData, monthProfit, salaryRowsOf } from '../Accounting/profitApi'
+import { COMMON, cycleByStudentOf, cycleRowsOf, FORMATIONS, segmentOfPayment } from '../Accounting/cycleSummary'
+import {
+  formationCashPayments, formationMonthSummary, profitOf, receivedIn, registrationCashOf, tuitionCashPayments, tuitionMonthSummary,
+} from '../Accounting/revenueSummary'
+import CycleTable from './CycleTable'
 import './Dashboard.css'
 
 const MONTHS_SHORT = ['Sept', 'Oct', 'Nov', 'Déc', 'Janv', 'Févr', 'Mars', 'Avr', 'Mai', 'Juin', 'Juil', 'Août']
@@ -19,19 +24,12 @@ const MONTH_NAMES = [
   'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
   'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
 ]
-const PAID_STATUSES = ['paid', 'validated', 'validé']
-const EVOLUTION_MONTHS = 6
 
 const schoolYears = [
   `${academicYearStart() - 1}-${academicYearStart()}`,
   `${academicYearStart()}-${academicYearStart() + 1}`,
   `${academicYearStart() + 1}-${academicYearStart() + 2}`,
 ]
-
-const monthKeyOf = (value) => {
-  const match = /^(\d{4})-(\d{2})/.exec(String(value || ''))
-  return match ? `${match[1]}-${match[2]}-01` : String(value || '')
-}
 
 const monthsForYear = (startYear) => {
   const months = []
@@ -47,12 +45,8 @@ const monthsForYear = (startYear) => {
   return months
 }
 
-const isPaid = (p) => p.status && p.status !== 'unpaid'
-
 const fmtDH = (value) => `${Math.round(Number(value) || 0).toLocaleString('fr-FR')} DH`
 const signedDH = (value) => `${Number(value) < 0 ? '−' : ''}${fmtDH(Math.abs(value))}`
-
-const sum = (items, pick) => items.reduce((total, item) => total + (Number(pick(item)) || 0), 0)
 
 function niceStep(rough) {
   if (!rough || rough <= 0) return 1
@@ -61,6 +55,10 @@ function niceStep(rough) {
   const factor = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10
   return factor * pow
 }
+
+// Paiements d'un cycle (ou des formations) ; tous si aucun n'est choisi.
+const inCycle = (payments, cycleId, cycleByStudent) =>
+  cycleId ? payments.filter((payment) => segmentOfPayment(payment, cycleByStudent) === cycleId) : payments
 
 /** Courbe lissée (Catmull-Rom convertie en courbes de Bézier). */
 function smoothPath(points) {
@@ -102,9 +100,13 @@ function RevenueLineChart({ series }) {
   const B = H - 36
 
   const values = series.map((entry) => Number(entry.value) || 0)
-  const step = niceStep(Math.max(1, ...values) / 4)
-  const MAX = step * 4
-  const ticks = [0, 1, 2, 3, 4].map((index) => step * index)
+  // L'échelle monte jusqu'à couvrir la plus grande valeur : à quatre graduations
+  // fixes, la courbe pouvait sortir du cadre.
+  const highest = Math.max(1, ...values)
+  const step = niceStep(highest / 4)
+  const steps = Math.max(4, Math.ceil(highest / step))
+  const MAX = step * steps
+  const ticks = Array.from({ length: steps + 1 }, (_, index) => step * index)
 
   const yFor = (value) => B - (value / MAX) * (B - T)
   const xFor = (index) => (series.length === 1 ? (L + R) / 2 : L + (index / (series.length - 1)) * (R - L))
@@ -116,7 +118,7 @@ function RevenueLineChart({ series }) {
   const areaD = `${lineD} L ${last.x.toFixed(2)} ${B} L ${first.x.toFixed(2)} ${B} Z`
 
   return (
-    <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Évolution du chiffre d'affaires">
+    <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Évolution des encaissements">
       <defs>
         <linearGradient id="dbAreaGradient" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#3b63f0" stopOpacity="0.22" />
@@ -167,7 +169,10 @@ function BranchBarChart({ items }) {
     return <div className="db-empty">Aucune donnée de rentabilité pour ce mois.</div>
   }
 
-  const maxAbs = Math.max(1, ...items.flatMap((item) => [Math.abs(item.revenue), Math.abs(item.net)]))
+  // Un cycle choisi : les charges d'une succursale n'ont pas de cycle, seul le CA
+  // a un sens (net absent).
+  const withNet = items.every((item) => item.net != null)
+  const maxAbs = Math.max(1, ...items.flatMap((item) => [Math.abs(item.revenue), Math.abs(item.net || 0)]))
   const scale = (B - T) / (2 * maxAbs)
   const zeroY = (T + B) / 2
   const slotW = (R - L) / items.length
@@ -200,7 +205,7 @@ function BranchBarChart({ items }) {
               >
                 <title>{`${item.name} — CA ${fmtDH(item.revenue)}`}</title>
               </rect>
-              <rect
+              {withNet && <rect
                 className="db-bar db-bar--profit"
                 x={cx + 2}
                 y={Math.min(netY, zeroY)}
@@ -209,7 +214,7 @@ function BranchBarChart({ items }) {
                 rx="4"
               >
                 <title>{`${item.name} — Bénéfice ${signedDH(item.net)}`}</title>
-              </rect>
+              </rect>}
               <text className="chart-label" x={cx} y={B + 18} textAnchor="middle">{shortName(item.name)}</text>
             </g>
           )
@@ -217,7 +222,7 @@ function BranchBarChart({ items }) {
       </svg>
       <div className="chart__legend">
         <span><i className="legend legend--revenue" />CA (revenus)</span>
-        <span><i className="legend legend--profit" />Bénéfice net</span>
+        {withNet && <span><i className="legend legend--profit" />Bénéfice net</span>}
       </div>
     </div>
   )
@@ -234,6 +239,8 @@ export default function Dashboard() {
   const [reload, setReload] = useState(0)
   const [monthKey, setMonthKey] = useState(() => currentMonthKey())
   const [year, setYear] = useState(schoolYears[1])
+  // Cycle affiché (ou « Formations ») ; vide = tout le centre.
+  const [cycleFilter, setCycleFilter] = useState('')
 
   const branchFilter = selectedBranch && selectedBranch !== 'all' ? selectedBranch : null
 
@@ -244,66 +251,27 @@ export default function Dashboard() {
       setLoading(true)
       setError('')
 
-      // Tables qui dépassent 1000 lignes : lues par pages (voir fetchAllRows),
-      // d'où des fabriques de requêtes plutôt que des requêtes toutes prêtes.
-      const studentsQuery = () => {
-        const query = supabase.from('students').select('id, first_name, last_name, status, du_mois, branch_id, cycle_id, registration_date, payment_day, created_at').order('id')
-        return branchFilter ? query.eq('branch_id', branchFilter) : query
-      }
-      const salariesQuery = () => supabase.from('teacher_salaries').select('teacher_id, month, amount, status').order('teacher_id').order('month')
-      const expensesQuery = () => {
-        const query = supabase.from('expenses').select('id, title, amount, month, branch_id, type').order('id')
-        return branchFilter ? query.eq('branch_id', branchFilter) : query
-      }
-      // Un professeur n'appartient a aucune succursale : on charge tout le corps
-      // enseignant, quelle que soit la succursale affichee.
-      const teachersQuery = supabase.from('teachers').select('id, first_name, last_name, status')
+      // Un professeur n'appartient à aucune succursale : on charge tout le corps
+      // enseignant, quelle que soit la succursale affichée.
+      const teachersQuery = supabase.from('teachers').select('id, status, cycle_ids, cycle_rates')
 
       try {
-        const [studentsRes, salariesRes, expensesRes, teachersRes, branchesRes, cyclesRes, settingsRes, feesRes, formationRevenue, tuitionFees, formationFees] = await Promise.all([
-          fetchAllRows(studentsQuery),
-          fetchAllRows(salariesQuery),
-          fetchAllRows(expensesQuery),
-          teachersQuery,
-          supabase.from('branches').select('id, name, status').order('name'),
-          supabase.from('cycles').select('id, name'),
-          supabase.from('center_settings').select('center_name').limit(1).maybeSingle(),
-          fetchRegistrationFeeRevenue(),
-          fetchFormationRevenue(),
-          // Détail par matière des mensualités : les impayés se calculent comme
-          // sur la page Retards & Impayés (voir buildDebtors).
-          fetchFeesData(branchFilter),
+        const feesRequest = fetchFeesData(branchFilter)
+        const registrationRequest = fetchRegistrationFeeRevenue()
+        const [tuitionFees, formationFees, registrationCash, teachersRes, profit] = await Promise.all([
+          feesRequest,
           fetchFormationFeesData(branchFilter),
+          registrationRequest,
+          teachersQuery,
+          fetchProfitData(branchFilter, {
+            tuition: feesRequest.then((fees) => fees.cashPayments),
+            registration: registrationRequest,
+          }),
         ])
         if (cancelled) return
+        if (teachersRes.error) throw new Error(teachersRes.error.message)
 
-        const firstError = [studentsRes, salariesRes, expensesRes, teachersRes, branchesRes, cyclesRes, settingsRes].find((result) => result.error)
-        if (firstError) throw new Error(firstError.error.message)
-
-        // Registration fees are revenue for the month they were cashed in — each
-        // installment (advance or balance) in its own month.
-        const registrationFeePayments = feesRes
-
-        setData({
-          students: studentsRes.data || [],
-          // Les encaissements de formation sont une recette du centre : sans eux,
-          // le chiffre d'affaires du tableau de bord ignorerait tout un produit.
-          // Scolarité : l'argent réellement reçu (comme la caisse et la fiche
-          // élève), pas le seul résumé des mois complets — un mois payé en
-          // partie, ou une matière réglée après un paiement en bloc, y manquait.
-          payments: [...(tuitionFees.cashPayments || []), ...registrationFeePayments, ...formationRevenue],
-          // Mensualités détaillées par matière, pour les impayés (buildDebtors).
-          // Elles seules soldent un mois : un élève qui n'a réglé que ses frais
-          // d'inscription reste débiteur de son mois.
-          tuitionFees,
-          formationFees,
-          salaries: salariesRes.data || [],
-          expenses: expensesRes.data || [],
-          teachers: teachersRes.data || [],
-          branches: branchesRes.data || [],
-          cycles: cyclesRes.data || [],
-          centerName: settingsRes.data?.center_name || 'Centre Oskar',
-        })
+        setData({ tuitionFees, formationFees, registrationCash, profit, teachers: teachersRes.data || [] })
       } catch (err) {
         console.error(err)
         if (!cancelled) setError(err.message)
@@ -321,31 +289,19 @@ export default function Dashboard() {
       if (event.key === 'fees_cache_version' && !cancelled) setReload((count) => count + 1)
     }
     window.addEventListener('storage', onStorage)
-    window.addEventListener('focus', () => {
-      if (!cancelled) setReload((count) => count + 1)
-    })
+    const onFocus = () => setReload((count) => count + 1)
+    window.addEventListener('focus', onFocus)
 
     return () => {
       cancelled = true
       unsubscribe()
       window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', onFocus)
     }
   }, [reload, branchFilter])
 
-  const students = useMemo(() => data?.students || [], [data])
-  const payments = useMemo(() => data?.payments || [], [data])
-  const salaries = useMemo(() => data?.salaries || [], [data])
-  const expenses = useMemo(() => data?.expenses || [], [data])
+  const students = useMemo(() => data?.tuitionFees.students || [], [data])
   const teachers = useMemo(() => data?.teachers || [], [data])
-  const branches = useMemo(() => data?.branches || [], [data])
-
-  const branchId = useMemo(() => {
-    if (!branchFilter) return null
-    const found = branches.find((b) => b.id === branchFilter)
-    return found ? found.id : null
-  }, [branchFilter, branches])
-
-  const studentBranch = useMemo(() => Object.fromEntries(students.map((s) => [s.id, s.branch_id])), [students])
 
   const yearStart = Number(String(year).split('-')[0])
   const monthsFor = useMemo(() => monthsForYear(yearStart), [yearStart])
@@ -357,116 +313,93 @@ export default function Dashboard() {
   )
 
   const monthLabel = monthLabelOf(activeMonthKey)
-  const monthPrefix = String(activeMonthKey).slice(0, 7)
+  const activeCount = useMemo(() => students.filter((s) => s.active).length, [students])
 
-  const branchStudents = useMemo(
-    () => (branchId ? students.filter((s) => s.branch_id === branchId) : students),
-    [students, branchId]
-  )
-  const activeStudents = useMemo(
-    () => branchStudents.filter((s) => s.status === 'active'),
-    [branchStudents]
-  )
-
-  const incomeByMonth = useMemo(() => {
-    const map = {}
-    for (const payment of payments) {
-      if (!isPaid(payment)) continue
-      if (branchId && studentBranch[payment.student_id] !== branchId) continue
-      const key = monthKeyOf(payment.month)
-      map[key] = (map[key] || 0) + (Number(payment.amount) || 0)
+  // Encaissements par origine. Mensualités + inscriptions « scolarité » = la page
+  // Frais de scolarité ; formations + inscriptions « formation seule » = la page
+  // Frais de formation. Mêmes fonctions que ces pages (voir revenueSummary).
+  const cash = useMemo(() => {
+    if (!data) return { tuition: [], formation: [], registration: [] }
+    const registration = registrationCashOf(data.registrationCash, branchFilter)
+    return {
+      tuition: tuitionCashPayments(data.tuitionFees),
+      formation: formationCashPayments(data.formationFees),
+      registration: [...registration.tuition, ...registration.formation],
     }
-    return map
-  }, [payments, branchId, studentBranch])
+  }, [data, branchFilter])
+  const allCash = useMemo(() => [...cash.tuition, ...cash.formation, ...cash.registration], [cash])
 
-  const collected = incomeByMonth[activeMonthKey] || 0
-  const expected = useMemo(() => sum(activeStudents, (s) => s.du_mois), [activeStudents])
-  const pending = Math.max(0, expected - collected)
+  const salaryRows = useMemo(() => (data ? salaryRowsOf(data.profit, activeMonthKey) : []), [data, activeMonthKey])
+  const cycleRows = useMemo(
+    () =>
+      data
+        ? cycleRowsOf({
+            fees: data.tuitionFees,
+            formationFees: data.formationFees,
+            cash: allCash,
+            payments: data.profit.payments,
+            salaryRows,
+            teachers,
+            monthKey: activeMonthKey,
+          })
+        : [],
+    [data, allCash, salaryRows, teachers, activeMonthKey]
+  )
+  // Un cycle absent de la succursale ou du mois affichés : retour au centre.
+  const cycleId = cycleRows.some((row) => row.id === cycleFilter) ? cycleFilter : ''
+  const cycle = cycleId ? cycleRows.find((row) => row.id === cycleId) : null
+  const cycleOptions = [{ value: '', label: 'Tous les cycles' }, ...cycleRows.map((row) => ({ value: row.id, label: row.name }))]
+
+  const cycleByStudent = useMemo(() => (data ? cycleByStudentOf(data.tuitionFees) : {}), [data])
+  const shownCash = useMemo(() => inCycle(allCash, cycleId, cycleByStudent), [allCash, cycleId, cycleByStudent])
+  const cashOf = (list) => receivedIn(inCycle(list, cycleId, cycleByStudent), activeMonthKey)
+
+  const due = useMemo(() => {
+    if (!data) return { tuition: 0, formation: 0 }
+    return {
+      tuition: tuitionMonthSummary(data.tuitionFees, activeMonthKey).remaining,
+      formation: formationMonthSummary(data.formationFees, activeMonthKey).remaining,
+    }
+  }, [data, activeMonthKey])
 
   // Les impayés sont calculés par buildDebtors, exactement comme sur la page
   // Retards & Impayés : même échéance (jour de paiement de l'élève), même jour
   // de grâce, mêmes matières restant dues. Les deux écrans doivent annoncer le
   // même nombre, sinon on ne sait plus lequel croire. Seules les mensualités
   // soldent un mois : les frais d'inscription n'y entrent pas.
-  const debtors = useMemo(() => {
-    const fees = data?.tuitionFees
-    if (!fees) return []
-    // Même calcul que la page Retards : scolarité et formations.
-    const debtorStudents = fees.students.filter((s) => !branchId || s.branch_id === branchId)
-    const formationFees = data.formationFees && {
-      ...data.formationFees,
-      rows: data.formationFees.rows.filter((row) => !branchId || row.branchId === branchId),
-    }
-    return buildDebtors(debtorStudents, fees, undefined, undefined, formationFees)
-  }, [data, branchId])
-
-  const lateCount = debtors.length
+  const debtors = useMemo(
+    () => (data ? buildDebtors(data.tuitionFees.students, data.tuitionFees, undefined, undefined, data.formationFees) : []),
+    [data]
+  )
 
   // L'effectif enseignant est celui du centre : un professeur intervient dans
   // plusieurs succursales, le repartir entre elles n'aurait pas de sens.
-  const branchTeachers = teachers
-  const teacherCount = branchTeachers.length
-  const teacherActive = useMemo(() => branchTeachers.filter((t) => t.status === 'active').length, [branchTeachers])
+  const teacherActive = useMemo(() => teachers.filter((t) => t.status === 'active').length, [teachers])
 
-  // La paie est une charge du centre : elle ne s'impute a aucune succursale.
-  // Sur une succursale precise elle vaut donc 0, et la note sous le KPI affiche
-  // « salaires 0 DH » pour que ce soit lisible a l'ecran.
-  const monthSalaries = useMemo(
-    () => (branchId
-      ? []
-      : salaries.filter(
-          (s) => PAID_STATUSES.includes(s.status) && String(s.month).slice(0, 7) === monthPrefix
-        )),
-    [salaries, monthPrefix, branchId]
+  // Même calcul que la page Bénéfice net. Sur une succursale précise la paie vaut
+  // 0 : c'est une charge du centre, jamais imputée à une succursale.
+  const profit = useMemo(
+    () => (data ? monthProfit(data.profit, activeMonthKey, salaryRows) : { ca: 0, charges: 0, salaries: 0, net: 0 }),
+    [data, activeMonthKey, salaryRows]
   )
-  const salaryTotal = useMemo(() => sum(monthSalaries, (s) => s.amount), [monthSalaries])
 
-  const monthExpenses = useMemo(
-    () => expenses.filter(
-      (e) => e.type !== 'Auto'
-        && String(e.month).slice(0, 7) === monthPrefix
-        && (!branchId || e.branch_id === branchId)
-    ),
-    [expenses, monthPrefix, branchId]
-  )
-  const expenseTotal = useMemo(() => sum(monthExpenses, (e) => e.amount), [monthExpenses])
-
-  const netProfit = collected - salaryTotal - expenseTotal
-
-  const revenueSeries = useMemo(
-    () => monthsFor.slice(0, EVOLUTION_MONTHS).map((m) => ({ key: m.key, label: m.short, value: incomeByMonth[m.key] || 0 })),
-    [monthsFor, incomeByMonth]
-  )
+  // Les mois à venir n'ont encore rien encaissé : les tracer ferait croire à une
+  // chute. Une année entièrement à venir garde ses douze mois.
+  const revenueSeries = useMemo(() => {
+    const past = monthsFor.filter((m) => m.key <= currentMonthKey())
+    return (past.length > 0 ? past : monthsFor).map((m) => ({ key: m.key, label: m.short, value: receivedIn(shownCash, m.key) }))
+  }, [monthsFor, shownCash])
 
   const branchItems = useMemo(() => {
-    const compute = (branch) => {
-      const revenue = payments.reduce((total, payment) => {
-        if (!isPaid(payment)) return total
-        if (String(payment.month).slice(0, 7) !== monthPrefix) return total
-        if (studentBranch[payment.student_id] !== branch.id) return total
-        return total + (Number(payment.amount) || 0)
-      }, 0)
-      // Charge du centre : aucune succursale ne porte de salaire.
-      const salary = 0
-      const expense = expenses.reduce((total, record) => {
-        if (record.type === 'Auto') return total
-        if (String(record.month).slice(0, 7) !== monthPrefix) return total
-        if (record.branch_id !== branch.id) return total
-        return total + (Number(record.amount) || 0)
-      }, 0)
-      const net = revenue - salary - expense
-      return { id: branch.id, name: branch.name, revenue, salary, expense, net }
-    }
-
-    if (branchId) {
-      const branch = branches.find((b) => b.id === branchId)
-      return branch ? [compute(branch)] : []
-    }
-    return branches
-      .filter((b) => b.status === 'active')
-      .map(compute)
-      .filter((item) => item.revenue > 0 || item.salary > 0 || item.expense > 0 || item.net !== 0)
-  }, [payments, expenses, branches, branchId, studentBranch, monthPrefix])
+    if (!data) return []
+    const source = { ...data.profit, payments: inCycle(data.profit.payments, cycleId, cycleByStudent) }
+    return data.profit.activeBranches
+      .map((branch) => {
+        const totals = profitOf(source, activeMonthKey, [], branch.id)
+        return { id: branch.id, name: branch.name, revenue: totals.ca, net: cycleId ? null : totals.net }
+      })
+      .filter((item) => item.revenue !== 0 || item.net)
+  }, [data, activeMonthKey, cycleId, cycleByStudent])
 
   // Le badge de notifications comptait les mêmes débiteurs, mais à partir de la
   // liste polluée : il souffrait donc du même défaut que le KPI. Les deux lisent
@@ -474,7 +407,7 @@ export default function Dashboard() {
   const notificationCount = debtors.length
 
   const greetingName = `${profile?.first_name || ''}`.trim() || 'Directeur'
-  const subtitle = `${monthLabel} — Année scolaire ${year}`
+  const subtitle = `${monthLabel} — Année scolaire ${year}${cycle ? ` — ${cycle.name}` : ''}`
 
   const goEnroll = () => navigate('/students', { state: { quick: 'enroll' } })
   const changeMonth = (label) => {
@@ -482,49 +415,61 @@ export default function Dashboard() {
     if (found) setMonthKey(found.key)
   }
 
-  const inactiveStudents = branchStudents.length - activeStudents.length
+  const headcount = cycle ? cycle.students : { total: students.length, active: activeCount }
+  const staff = cycle ? cycle.teachers : { total: teachers.length, active: teacherActive }
+  const late = cycle ? cycle.late : debtors.length
+  const inactive = headcount.total - headcount.active
+  const plural = (count) => (count > 1 ? 's' : '')
 
   const statCards = [
     {
-      title: 'CA du mois',
-      value: fmtDH(collected),
+      title: `Encaissé en ${monthLabel}`,
+      value: fmtDH(receivedIn(shownCash, activeMonthKey)),
       tone: 'blue',
       icon: 'coin',
-      note: (
-        <span className="db-kpi-split">
-          <span className="db-kpi-split__paid">Encaissé {fmtDH(collected)}</span>
-          <span className="db-kpi-split__pending">En attente {fmtDH(pending)}</span>
-        </span>
-      ),
+      note: [
+        cycleId !== FORMATIONS && `Mensualités ${fmtDH(cashOf(cash.tuition))}`,
+        (!cycleId || cycleId === FORMATIONS) && `Formations ${fmtDH(cashOf(cash.formation))}`,
+        `Inscriptions ${signedDH(cashOf(cash.registration))}`,
+      ].filter(Boolean).join(' · '),
+    },
+    {
+      title: `Reste à payer pour ${monthLabel}`,
+      value: fmtDH(cycle ? cycle.remaining : due.tuition + due.formation),
+      tone: 'amber',
+      icon: 'wallet',
+      note: cycle ? 'Ce que les élèves actifs doivent encore sur ce mois' : `Scolarité ${fmtDH(due.tuition)} · Formation ${fmtDH(due.formation)}`,
     },
     {
       title: 'Élèves en retard',
-      value: lateCount,
+      value: late,
       tone: 'red',
       icon: 'alert',
-      note: lateCount > 0 ? `${lateCount} élève${lateCount > 1 ? 's' : ''} avec impayé${lateCount > 1 ? 's' : ''} du mois` : 'Aucun impayé ce mois',
+      note: late > 0 ? "Échéance dépassée à ce jour, tous mois de l'année" : "Aucun impayé à ce jour",
     },
     {
       title: 'Total élèves',
-      value: branchStudents.length,
+      value: headcount.total,
       tone: 'blue',
       icon: 'users',
-      note: `${activeStudents.length} actifs · ${inactiveStudents} inactifs`,
+      note: `${headcount.active} actif${plural(headcount.active)} · ${inactive} inactif${plural(inactive)}`,
     },
     {
       title: 'Professeurs',
-      value: teacherCount,
+      value: staff.total,
       tone: 'amber',
       icon: 'cap',
-      note: `${teacherActive} actif${teacherActive > 1 ? 's' : ''}`,
+      note: `${staff.active} actif${plural(staff.active)}`,
     },
     {
-      title: 'Bénéfice net',
-      value: signedDH(netProfit),
+      title: cycle ? `Bénéfice — ${cycle.name}` : 'Bénéfice net',
+      value: signedDH(cycle ? cycle.result : profit.net),
       tone: 'green',
       icon: 'wallet',
-      negative: netProfit < 0,
-      note: `CA ${fmtDH(collected)} − (salaires ${fmtDH(salaryTotal)} + charges ${fmtDH(expenseTotal)})`,
+      negative: (cycle ? cycle.result : profit.net) < 0,
+      note: cycle
+        ? `Payé pour ${monthLabel} ${fmtDH(cycle.ca)} − salaires ${fmtDH(cycle.salaries)}, avant les charges communes du centre`
+        : `Payé pour ${monthLabel} ${fmtDH(profit.ca)} − (salaires ${fmtDH(profit.salaries)} + charges ${fmtDH(profit.charges)})`,
     },
   ]
 
@@ -534,7 +479,7 @@ export default function Dashboard() {
         <main className="content">
           <div className="db-skeleton db-skeleton--hero" />
           <div className="db-skeleton-grid">
-            {[0, 1, 2, 3, 4].map((index) => <div className="db-skeleton" key={index} />)}
+            {[0, 1, 2, 3, 4, 5].map((index) => <div className="db-skeleton" key={index} />)}
           </div>
           <div className="db-skeleton-grid db-skeleton-grid--wide">
             {[0, 1].map((index) => <div className="db-skeleton" key={index} />)}
@@ -578,6 +523,13 @@ export default function Dashboard() {
             options={schoolYears}
             onChange={setYear}
           />
+          <MenuSelect
+            className="pill pill--light"
+            label="Choisir le cycle"
+            value={cycleId}
+            options={cycleOptions}
+            onChange={setCycleFilter}
+          />
           <button type="button" className="primary" onClick={goEnroll}>
             <Icon name="user-plus" />
             Nouvelle inscription
@@ -588,18 +540,41 @@ export default function Dashboard() {
           </button>
         </section>
 
-        <section className="metrics-grid" aria-label="Indicateurs clés">
+        <section className="metrics-grid db-metrics" aria-label="Indicateurs clés">
           {statCards.map((card) => (
             <StatCard key={card.title} {...card} />
           ))}
         </section>
 
+        {data && (
+          <CycleTable
+            rows={cycleRows}
+            selected={cycleId}
+            onSelect={setCycleFilter}
+            monthLabel={monthLabel}
+            withSalaries={!branchFilter}
+            common={{
+              salaries: salaryRows.reduce((total, row) => total + (row.split[COMMON] || 0), 0),
+              charges: profit.charges,
+            }}
+            total={{
+              active: activeCount,
+              collected: receivedIn(allCash, activeMonthKey),
+              ca: profit.ca,
+              remaining: due.tuition + due.formation,
+              late: debtors.length,
+              salaries: profit.salaries,
+              net: profit.net,
+            }}
+          />
+        )}
+
         <section className="analytics-grid">
           <article className="panel panel--wide">
             <div className="panel__head">
               <div>
-                <h2>Évolution du chiffre d'affaires</h2>
-                <p>Encaissements réels de {MONTHS_SHORT[0]} à {MONTHS_SHORT[EVOLUTION_MONTHS - 1]} — {year}</p>
+                <h2>Évolution des encaissements</h2>
+                <p>Argent reçu chaque mois — {year}{cycle ? ` — ${cycle.name}` : ''}</p>
               </div>
               <span className="db-panel-icon"><Icon name="trending-up" /></span>
             </div>
@@ -609,8 +584,8 @@ export default function Dashboard() {
           <article className="panel">
             <div className="panel__head">
               <div>
-                <h2>Rentabilité par succursale</h2>
-                <p>Revenus contre bénéfice net — {monthLabel}</p>
+                <h2>{cycle ? 'CA' : 'Rentabilité'} par succursale</h2>
+                <p>{cycle ? `${cycle.name} — ` : 'CA et bénéfice, hors salaires des professeurs — '}{monthLabel}</p>
               </div>
               <span className="db-panel-icon"><Icon name="building" /></span>
             </div>

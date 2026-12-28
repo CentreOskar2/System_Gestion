@@ -1,11 +1,12 @@
 import { supabase } from '../../supabaseClient'
 import { fetchAllRows } from '../../utils/fetchAllRows'
-import { fetchFeesData, fetchTuitionCashPayments } from '../Accounting/feesApi'
+import { fetchFeesData } from '../Accounting/feesApi'
 import { monthBalanceOf } from '../Accounting/tuitionCoverage'
-import { fetchFormationRevenue } from '../Formations/formationsApi'
+import { fetchProfitData, monthProfit } from '../Accounting/profitApi'
+import { profitOf } from '../Accounting/revenueSummary'
 import { calculateSalary, employmentChecker, formationRateKey, groupPrimeOf, primeCycleIdsOf } from '../Accounting/salaryUtils'
 import { DEFAULT_TEACHER_PRIME, fetchAppSettings } from '../../appSettings'
-import { academicMonths, academicYearStart, accountingDayBucket, formatShortDate, isEnrolledInMonth, schoolYearLabel } from '../Accounting/monthUtils'
+import { academicMonths, academicYearStart, accountingDayBucket, formatShortDate, isEnrolledInMonth, schoolYearLabel, schoolYearStartOfMonth } from '../Accounting/monthUtils'
 
 const PAID_STATUSES = ['paid', 'validé']
 const TYPE_LABELS = { Auto: 'Auto', Manuel: 'Manuel', recurring_fixed: 'Fixe récurrente' }
@@ -37,7 +38,6 @@ export function resolvePeriod(filterMonth, filterYear) {
   return { month, yearStart, calendarYear, monthKey, slug }
 }
 
-const sum = (items, pick) => items.reduce((total, item) => total + (Number(pick(item)) || 0), 0)
 const sameMonth = (a, b) => String(a).slice(0, 7) === String(b).slice(0, 7)
 const withFallback = (rows, placeholder) => (rows.length > 0 ? rows : [placeholder])
 
@@ -277,69 +277,26 @@ export async function buildTeachersReport({ branchId, branchName, monthKey, slug
 // 3. Bénéfice net
 // ---------------------------------------------------------------------------
 export async function buildNetProfitReport({ branchId, branchName, monthKey }) {
-  // Tables qui dépassent 1000 lignes : lues par pages (voir fetchAllRows).
-  const studentsQuery = () => {
-    const query = supabase.from('students').select('id, branch_id').order('id')
-    return branchId ? query.eq('branch_id', branchId) : query
-  }
-  const expensesQuery = () => {
-    const query = supabase.from('expenses').select('branch_id, month, amount, type').order('id')
-    return branchId ? query.eq('branch_id', branchId) : query
-  }
+  // Mêmes données et même calcul que la page Bénéfice net et le Tableau de bord.
+  const profit = await fetchProfitData(branchId)
+  const yearStart = schoolYearStartOfMonth(monthKey)
 
-  const [paymentsRes, studentsRes, expensesRes, salariesRes, branchesRes, formationRevenue] = await Promise.all([
-    // Scolarité réellement encaissée (voir fetchTuitionCashPayments).
-    fetchTuitionCashPayments().then((data) => ({ data })),
-    fetchAllRows(studentsQuery),
-    fetchAllRows(expensesQuery),
-    fetchAllRows(() => supabase.from('teacher_salaries').select('teacher_id, month, amount, status').order('teacher_id').order('month')),
-    supabase.from('branches').select('id, name, status'),
-    fetchFormationRevenue(),
-  ])
-
-  const studentBranch = Object.fromEntries((studentsRes.data || []).map((s) => [s.id, s.branch_id]))
-
-  // Scolarité et formation forment un seul chiffre d'affaires : le salaire du
-  // professeur de formation est déjà compté en charge juste en dessous.
-  let paidPayments = [
-    ...(paymentsRes.data || []).filter((p) => PAID_STATUSES.includes(p.status)),
-    ...formationRevenue,
-  ]
-  let manualExpenses = (expensesRes.data || []).filter((e) => e.type !== 'Auto')
-  let validatedSalaries = (salariesRes.data || []).filter((s) => s.status === 'paid' || s.status === 'validated')
-  if (branchId) {
-    paidPayments = paidPayments.filter((p) => studentBranch[p.student_id] === branchId)
-    manualExpenses = manualExpenses.filter((e) => e.branch_id === branchId)
-    // La paie est une charge du centre : sur une succursale precise, elle vaut 0.
-    validatedSalaries = []
-  }
-
-  const aggregate = (mKey) => {
-    const ca = sum(paidPayments.filter((p) => sameMonth(p.month, mKey)), (p) => p.amount)
-    const charges = sum(manualExpenses.filter((e) => sameMonth(e.month, mKey)), (e) => e.amount)
-    const salaries = sum(validatedSalaries.filter((s) => sameMonth(s.month, mKey)), (s) => s.amount)
-    return { ca, charges, salaries, net: ca - charges - salaries }
-  }
-
-  const summary = aggregate(monthKey)
+  const summary = monthProfit(profit, monthKey)
   const summaryRows = [{
-    'CA encaissé': summary.ca,
+    'CA du mois': summary.ca,
     'Total charges': summary.charges,
     'Total salaires': summary.salaries,
     'Bénéfice net': summary.net,
   }]
 
-  const activeBranches = (branchesRes.data || []).filter((b) => b.status === 'active' && (!branchId || b.id === branchId))
-  const branchRows = activeBranches.map((b) => {
-    const ca = sum(paidPayments.filter((p) => studentBranch[p.student_id] === b.id && sameMonth(p.month, monthKey)), (p) => p.amount)
-    const charges = sum(manualExpenses.filter((e) => e.branch_id === b.id && sameMonth(e.month, monthKey)), (e) => e.amount)
-    const salaries = 0
-    return { Succursale: b.name, 'CA encaissé': ca, 'Total charges': charges, 'Total salaires': salaries, 'Bénéfice net': ca - charges - salaries }
+  const branchRows = profit.activeBranches.map((b) => {
+    const a = profitOf(profit, monthKey, [], b.id)
+    return { Succursale: b.name, 'CA du mois': a.ca, 'Total charges': a.charges, 'Total salaires': a.salaries, 'Bénéfice net': a.net }
   })
 
-  const monthlyRows = academicMonths().map((m) => {
-    const a = aggregate(m.key)
-    return { Mois: m.label, 'CA encaissé': a.ca, Charges: a.charges, Salaires: a.salaries, 'Bénéfice net': a.net }
+  const monthlyRows = academicMonths(yearStart).map((m) => {
+    const a = monthProfit(profit, m.key)
+    return { Mois: m.label, 'CA du mois': a.ca, Charges: a.charges, Salaires: a.salaries, 'Bénéfice net': a.net }
   })
 
   return {
@@ -348,7 +305,7 @@ export async function buildNetProfitReport({ branchId, branchName, monthKey }) {
       { name: 'Par succursale', data: withFallback(branchRows, { Succursale: 'Aucune succursale active' }) },
       { name: 'Évolution mensuelle', data: monthlyRows },
     ],
-    fileName: `benefice-net_${branchSlug(branchName)}_${schoolYearLabel(academicYearStart())}`,
+    fileName: `benefice-net_${branchSlug(branchName)}_${schoolYearLabel(yearStart)}`,
   }
 }
 
