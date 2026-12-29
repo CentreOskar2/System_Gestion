@@ -120,7 +120,7 @@ export default function AttendanceModal({ student, close }) {
       }
       whatsapp?.open(link)
       // Pour la page Pointages. Le pointage est enregistré et WhatsApp ouvert :
-      // un échec ici laisse seulement l'élève dans « À envoyer ».
+      // un échec ici laisse seulement l'élève dans « À traiter ».
       if (whatsapp) {
         await markEventsNotified(selected.map((id) => ({
           student_id: student.id,

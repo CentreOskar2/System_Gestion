@@ -5,13 +5,16 @@ import { calculateSalary, employmentChecker, formationRateKey, groupPrimeOf, isM
 import { DEFAULT_TEACHER_PRIME, fetchAppSettings } from '../../appSettings'
 import { fetchTeacherAdvances, indexAdvances } from './advancesApi'
 import { isBlockPayment } from './feesApi'
+import { localMonthKey } from './tuitionCoverage'
+import { isMissingTableError } from '../Students/enrollment/enrollmentApi'
 
 /* Calcul de la paie, partagé par les pages Salaires, Charges et Bénéfice net.
  *
  * Un salaire au pourcentage dépend des élèves inscrits ce mois-là : il évolue
- * jusqu'à la fin du mois (une inscription de dernière semaine l'augmente, une
- * désactivation le réduit). Les écrans doivent donc lire le même calcul, sinon
- * les charges annonceraient un montant que la page Salaires contredit.
+ * jusqu'à la fin du mois (une inscription de dernière semaine l'augmente, un
+ * élève parti sans avoir payé le mois en sort). Les écrans doivent donc lire le
+ * même calcul, sinon les charges annonceraient un montant que la page Salaires
+ * contredit.
  */
 
 // Une seule des données lues dépend du mois : la liste des salaires déjà
@@ -51,7 +54,8 @@ export async function fetchSalaryContext() {
   const firstError = [teachersRes, cyclesRes, levelsRes, branchesRes, subjectsRes, groupsRes, tgRes, tgnRes, studentSubjectsRes, subscriptionsRes, groupStudentsRes, studentsRes, salaryRes, tariffsRes].find((r) => r.error)
   if (firstError) throw new Error(firstError.error.message)
 
-  const paymentsIndex = await fetchPaymentsIndex(subscriptionsRes.data || [])
+  const endedByStudent = await fetchEndedSubjects(subscriptionsRes.data || [], studentSubjectsRes.data || [])
+  const paymentsIndex = await fetchPaymentsIndex(subscriptionsRes.data || [], endedByStudent)
 
   const cycleMap = Object.fromEntries((cyclesRes.data || []).map((c) => [c.id, c.name]))
   const levelMap = Object.fromEntries((levelsRes.data || []).map((l) => [l.id, l.name]))
@@ -210,6 +214,7 @@ export async function fetchSalaryContext() {
     assignmentsByTeacher,
     advancesIndex,
     paymentsIndex,
+    endedByStudent,
     formationLevelById,
     formationNameById,
     teacherPrime,
@@ -227,14 +232,59 @@ function studentRegistrationDate(student) {
 const PAID_STATUSES = new Set(['paid', 'validé'])
 const monthOf = (value) => String(value || '').slice(0, 7)
 
+// Matières que des élèves ont arrêtées (migration 045), par élève. Une matière
+// reprise depuis est écartée : l'élève figure déjà dans son groupe actuel.
+async function fetchEndedSubjects(subscriptions, studentSubjects) {
+  const { data, error } = await fetchAllRows(() =>
+    supabase
+      .from('student_subscription_ends')
+      .select('student_id, subject_id, group_id, started_at, ended_at, created_at, monthly_price')
+      .order('id')
+  )
+  // Table absente tant que la migration n'est pas passée : sans historique.
+  if (error && !isMissingTableError(error)) throw new Error(error.message)
+  const current = new Set([...subscriptions, ...studentSubjects].map((row) => `${row.student_id}:${row.subject_id}`))
+  const byStudent = {}
+  for (const row of error ? [] : data || []) {
+    if (!row.group_id || !row.subject_id || current.has(`${row.student_id}:${row.subject_id}`)) continue
+    if (!byStudent[row.student_id]) byStudent[row.student_id] = []
+    byStudent[row.student_id].push({
+      studentId: row.student_id,
+      subjectId: row.subject_id,
+      groupId: row.group_id,
+      price: Number(row.monthly_price) || 0,
+      startedAt: row.started_at || null,
+      endedAt: row.ended_at,
+      // Retirée depuis la fiche d'un mois, la matière s'arrête au 1er de ce mois :
+      // un paiement reçu ensuite, mais avant le retrait lui-même, la couvrait.
+      removedAt: new Date(row.created_at || 0) > new Date(row.ended_at) ? row.created_at : row.ended_at,
+      startMonth: row.started_at ? localMonthKey(row.started_at) : '',
+      endMonth: localMonthKey(row.ended_at),
+    })
+  }
+  for (const list of Object.values(byStudent)) list.sort((a, b) => a.endMonth.localeCompare(b.endMonth))
+  return byStudent
+}
+
+// Matières arrêtées qu'un élève suivait encore ce mois-là, mois de l'arrêt
+// compris ; une seule période par matière.
+function endedInMonth(endedByStudent, studentId, month) {
+  const key = `${monthOf(month)}-01`
+  const bySubject = new Map()
+  for (const ended of endedByStudent?.[studentId] || []) {
+    if (ended.startMonth <= key && key <= ended.endMonth && !bySubject.has(ended.subjectId)) bySubject.set(ended.subjectId, ended)
+  }
+  return [...bySubject.values()]
+}
+
 // Encaissements, indexés pour répondre vite à « cet élève a-t-il payé cette
 // matière ce mois-ci, et combien ? ». Le professeur au pourcentage n'est payé
 // que sur ce qui a été réellement encaissé (décision du centre, 01/10).
-async function fetchPaymentsIndex(subscriptions) {
+async function fetchPaymentsIndex(subscriptions, endedByStudent) {
   const [monthRes, subjectRes, formationsRes, formationPaymentsRes] = await Promise.all([
     fetchAllRows(() => supabase.from('student_payments').select('student_id, month, amount, status, paid_at').order('month').order('student_id')),
     fetchAllRows(() => supabase.from('student_payment_subjects').select('student_id, subject_id, month, amount, paid_at').order('id')),
-    fetchAllRows(() => supabase.from('student_formations').select('id, student_id, group_id').order('id')),
+    fetchAllRows(() => supabase.from('student_formations').select('id, student_id, group_id, status, enrolled_at').order('id')),
     fetchAllRows(() => supabase.from('formation_payments').select('student_formation_id, month, amount, status').order('month').order('id')),
   ])
   for (const res of [monthRes, subjectRes]) {
@@ -297,7 +347,11 @@ async function fetchPaymentsIndex(subscriptions) {
     const rows = rowsByStudentMonth[monthKey] || []
     if (!isBlockPayment(payment, rows)) continue
     const rowSubjectIds = new Set(rows.map((row) => row.subject_id))
-    const covered = [...(subscriptionsByStudent[payment.student_id] || new Map())]
+    // Une matière arrêtée depuis garde sa part si le bloc a été reçu avant l'arrêt.
+    const ended = endedInMonth(endedByStudent, payment.student_id, payment.month)
+      .filter(({ removedAt }) => !payment.paid_at || new Date(payment.paid_at) <= new Date(removedAt))
+      .map((row) => [row.subjectId, row])
+    const covered = [...(subscriptionsByStudent[payment.student_id] || new Map()), ...ended]
       .filter(([subjectId, { startedAt }]) =>
         !rowSubjectIds.has(subjectId) && (!startedAt || !payment.paid_at || new Date(startedAt) <= new Date(payment.paid_at))
       )
@@ -318,7 +372,7 @@ async function fetchPaymentsIndex(subscriptions) {
     if (!enrollment?.group_id || !PAID_STATUSES.has(row.status || 'paid')) continue
     formationPaid[`${enrollment.student_id}:${enrollment.group_id}:${monthOf(row.month)}`] = Number(row.amount) || 0
   }
-  return { monthPaid, subjectPaid, formationPaid }
+  return { monthPaid, subjectPaid, formationPaid, formationRows: formationsRes.data || [] }
 }
 
 // Montant encaissé pour cet élève dans ce groupe ce mois-ci, ou null s'il n'a
@@ -352,6 +406,7 @@ export function computeTeacherSalaries(context, month, snapshots = {}) {
     studentMap, studentRowById, isPackageGroup, priceForGroup, assignmentsByTeacher,
     advancesIndex = {},
     paymentsIndex = null,
+    endedByStudent = {},
     formationLevelById = {},
     formationNameById = {},
     teacherPrime = null,
@@ -361,73 +416,86 @@ export function computeTeacherSalaries(context, month, snapshots = {}) {
   const validatedAmountByTeacher = validatedByMonth[String(month).slice(0, 7)] || {}
 
   const studentsByGroupSubject = {}
-  for (const row of studentSubjectRows) {
-    const group = groupById[row.group_id]
-    const student = studentRowById[row.student_id]
-    if (!group || !student || !row.subject_id) continue
-    const name = studentMap[row.student_id]
-    if (!name) continue
-    if (student.status !== 'active') continue
-    if (!isEnrolledInMonth({ registrationDate: student.registration_date, createdAt: student.created_at }, month)) continue
-    if (group.branch_id && student.branch_id && group.branch_id !== student.branch_id) continue
-    // The teacher earns for every active enrolled student, including when
-    // the student's tuition payment is still pending or unpaid.
-    const key = `${row.group_id}:${row.subject_id}`
+  // Ajoute un élève à la liste d'un groupe. `stopped` : il a arrêté depuis. Il
+  // reste sur les mois qu'il a payés, puisque le professeur touche sa part de
+  // cet argent. `due` : il devait ce mois-là, payé ou non.
+  const addStudent = (key, { studentId, groupId, subjectId, price, stopped = false, stoppedAt = '', due = !stopped, ...kind }) => {
+    const group = groupById[groupId]
+    const student = studentRowById[studentId]
+    const name = studentMap[studentId]
+    if (!group || !student || !name) return
+    if (!isEnrolledInMonth({ registrationDate: student.registration_date, createdAt: student.created_at }, month)) return
+    if (group.branch_id && student.branch_id && group.branch_id !== student.branch_id) return
     if (!studentsByGroupSubject[key]) studentsByGroupSubject[key] = []
-    if (!studentsByGroupSubject[key].some((entry) => entry.id === row.student_id)) {
-      // Prix réellement facturé à CET élève. Repli sur le tarif standard pour un
-      // élève rattaché au groupe sans abonnement — sinon il compterait pour zéro.
-      // 1. le prix de cet élève dans CE groupe pour CETTE matière ;
-      // 2. sinon son prix pour cette matière, quel que soit le groupe ;
-      // 3. sinon le tarif du catalogue.
-      const exact = priceByStudentGroupSubject[`${row.student_id}:${row.group_id}:${row.subject_id}`]
-      const bySubject = priceByStudentSubject[`${row.student_id}:${row.subject_id}`]
-      const price = Number.isFinite(exact)
-        ? exact
-        : Number.isFinite(bySubject)
-          ? bySubject
-          : priceForGroup(row.group_id, row.subject_id)
-      const paidAmount = paidAmountFor(paymentsIndex, { studentId: row.student_id, groupId: row.group_id, subjectId: row.subject_id, price }, month)
-      studentsByGroupSubject[key].push({
-        id: row.student_id,
-        name,
-        price,
-        paid: paidAmount !== null,
-        paidAmount: paidAmount ?? 0,
-        registrationDate: studentRegistrationDate(student),
+    if (studentsByGroupSubject[key].some((entry) => entry.id === studentId)) return
+    const paidAmount = paidAmountFor(paymentsIndex, { studentId, groupId, subjectId, price, ...kind }, month)
+    const active = student.status === 'active'
+    if (paidAmount === null && !(due && active)) return
+    studentsByGroupSubject[key].push({
+      id: studentId,
+      name,
+      price,
+      paid: paidAmount !== null,
+      paidAmount: paidAmount ?? 0,
+      registrationDate: studentRegistrationDate(student),
+      stopped: stopped || !active,
+      stoppedAt,
+    })
+  }
+  for (const row of studentSubjectRows) {
+    if (!row.subject_id) continue
+    // Prix réellement facturé à CET élève. Repli sur le tarif standard pour un
+    // élève rattaché au groupe sans abonnement — sinon il compterait pour zéro.
+    // 1. le prix de cet élève dans CE groupe pour CETTE matière ;
+    // 2. sinon son prix pour cette matière, quel que soit le groupe ;
+    // 3. sinon le tarif du catalogue.
+    const exact = priceByStudentGroupSubject[`${row.student_id}:${row.group_id}:${row.subject_id}`]
+    const bySubject = priceByStudentSubject[`${row.student_id}:${row.subject_id}`]
+    const price = Number.isFinite(exact)
+      ? exact
+      : Number.isFinite(bySubject)
+        ? bySubject
+        : priceForGroup(row.group_id, row.subject_id)
+    addStudent(`${row.group_id}:${row.subject_id}`, { studentId: row.student_id, groupId: row.group_id, subjectId: row.subject_id, price })
+  }
+  // Matières arrêtées depuis : dues sur les mois d'avant l'arrêt ; le mois de
+  // l'arrêt, l'élève ne reste que s'il l'a payé.
+  for (const studentId of Object.keys(endedByStudent)) {
+    for (const ended of endedInMonth(endedByStudent, studentId, month)) {
+      if (isPackageGroup(ended.groupId)) continue
+      addStudent(`${ended.groupId}:${ended.subjectId}`, {
+        studentId: ended.studentId,
+        groupId: ended.groupId,
+        subjectId: ended.subjectId,
+        price: ended.price || priceForGroup(ended.groupId, ended.subjectId),
+        stopped: true,
+        stoppedAt: new Date(ended.endedAt).toLocaleDateString('en-CA'), // AAAA-MM-JJ
+        due: monthOf(month) < monthOf(ended.endMonth),
       })
     }
   }
   // Au forfait l'élève n'a pas de ligne par matière : son appartenance au
-  // groupe suffit à le compter pour le professeur qui en a la charge.
+  // groupe suffit à le compter pour le professeur qui en a la charge. Le prix
+  // est celui du niveau, le même pour tout le groupe.
+  const addPackageStudent = (studentId, groupId, options) =>
+    addStudent(`${groupId}:`, {
+      studentId,
+      groupId,
+      price: priceForGroup(groupId),
+      isFormation: Boolean(groupById[groupId]?.formation_level_id),
+      isPackage: true,
+      ...options,
+    })
   for (const row of groupStudentRows) {
-    const group = groupById[row.group_id]
-    const student = studentRowById[row.student_id]
-    if (!group || !student || !isPackageGroup(row.group_id)) continue
-    const name = studentMap[row.student_id]
-    if (!name) continue
-    if (student.status !== 'active') continue
-    if (!isEnrolledInMonth({ registrationDate: student.registration_date, createdAt: student.created_at }, month)) continue
-    if (group.branch_id && student.branch_id && group.branch_id !== student.branch_id) continue
-    const key = `${row.group_id}:`
-    if (!studentsByGroupSubject[key]) studentsByGroupSubject[key] = []
-    if (!studentsByGroupSubject[key].some((entry) => entry.id === row.student_id)) {
-      // Au forfait le prix est celui du niveau, le même pour tout le groupe.
-      const price = priceForGroup(row.group_id)
-      const paidAmount = paidAmountFor(
-        paymentsIndex,
-        { studentId: row.student_id, groupId: row.group_id, isFormation: Boolean(group.formation_level_id), isPackage: true, price },
-        month
-      )
-      studentsByGroupSubject[key].push({
-        id: row.student_id,
-        name,
-        price,
-        paid: paidAmount !== null,
-        paidAmount: paidAmount ?? 0,
-        registrationDate: studentRegistrationDate(student),
-      })
-    }
+    if (isPackageGroup(row.group_id)) addPackageStudent(row.student_id, row.group_id)
+  }
+  // Formations : l'inscription fait foi. Un élève absent de group_students
+  // (formation arrêtée, ou liste du groupe incomplète) serait oublié.
+  for (const row of paymentsIndex?.formationRows || []) {
+    if (!groupById[row.group_id]?.formation_level_id) continue
+    const stopped = row.status === 'inactive'
+    const enrolled = !row.enrolled_at || localMonthKey(row.enrolled_at) <= `${monthOf(month)}-01`
+    addPackageStudent(row.student_id, row.group_id, { stopped, due: !stopped && enrolled })
   }
 
   const teachers = teacherRows.filter((t) => isEmployedInMonth(t, month)).map((t) => {
@@ -485,6 +553,7 @@ export function computeTeacherSalaries(context, month, snapshots = {}) {
             expectedPrice: Number(entry.price) || 0,
             paid: entry.paid,
             registrationDate: entry.registrationDate,
+            ...(entry.stopped ? { stopped: true, stoppedAt: entry.stoppedAt } : {}),
           })),
         }
       })

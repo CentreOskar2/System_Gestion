@@ -1,3 +1,5 @@
+import { formatShortDate } from './monthUtils'
+
 // Taux d'un professeur au pourcentage sur une formation (English, Français…).
 // Une formation n'a pas de cycle scolaire : son taux est rangé dans
 // cycle_rates, à côté des taux par cycle, sous cette clé. Un groupe de
@@ -90,6 +92,12 @@ export function employmentChecker(salaryRows) {
     if (teacher.status === 'active') return true
     return key <= (monthOf(teacher.departure_date) || lastMonth[teacher.id] || '')
   }
+}
+
+// Mention d'un élève qui a arrêté depuis mais qui compte encore pour ce mois.
+export function stoppedLabel(entry) {
+  if (!entry?.stopped) return ''
+  return entry.stoppedAt ? `A arrêté le ${formatShortDate(entry.stoppedAt)}` : 'A arrêté'
 }
 
 // Copie du bulletin enregistrée à la validation (teacher_salaries.details).

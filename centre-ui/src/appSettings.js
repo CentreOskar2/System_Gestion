@@ -13,6 +13,7 @@ const KEYS = {
   teacherPrimeThreshold: 'teacher_prime_threshold',
   teacherPrimeAmount: 'teacher_prime_amount_per_student',
   teacherPrimeCycles: 'teacher_prime_cycle_ids',
+  attendanceCountSunday: 'attendance_count_sunday',
 }
 
 const numberOr = (value, fallback) => {
@@ -33,6 +34,8 @@ function defaults() {
     registrationFee: DEFAULT_REGISTRATION_FEE,
     activeSchoolYear: schoolYearLabel(academicYearStart()),
     teacherPrime: { ...DEFAULT_TEACHER_PRIME },
+    // Pointages : le dimanche ne compte pas dans les 48 h (voir deadlineOf).
+    attendanceCountSunday: false,
   }
 }
 
@@ -67,12 +70,16 @@ export async function fetchAppSettings({ force = false } = {}) {
       amountPerStudent: numberOr(byKey[KEYS.teacherPrimeAmount], DEFAULT_TEACHER_PRIME.amountPerStudent),
       cycleIds: primeCycleIds,
     },
+    attendanceCountSunday: byKey[KEYS.attendanceCountSunday] === 'true',
   }
   return cache
 }
 
-export async function saveAppSettings({ registrationFee, activeSchoolYear, teacherPrime }) {
+export async function saveAppSettings({ registrationFee, activeSchoolYear, teacherPrime, attendanceCountSunday }) {
   const rows = []
+  if (attendanceCountSunday !== undefined) {
+    rows.push({ key: KEYS.attendanceCountSunday, value: String(attendanceCountSunday), updated_at: new Date().toISOString() })
+  }
   if (teacherPrime !== undefined) {
     const now = new Date().toISOString()
     rows.push(

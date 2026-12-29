@@ -12,7 +12,7 @@ import { useBranch } from '../../context/BranchContext'
 import { reserveWhatsAppWindow, waPhoneNumber, WHATSAPP_BLOCKED_MESSAGE } from './delinquenciesApi'
 import { calendarMonthOptions, currentMonthKey, formatShortDate, monthLabelOf, schoolYearOptions, schoolYearStartOfMonth } from './monthUtils'
 import { fetchTeacherSalaries } from './salariesApi'
-import { fixedSalaryOf, isMissingColumn, netToPay, salaryDetailNote, salarySnapshotOf } from './salaryUtils'
+import { fixedSalaryOf, isMissingColumn, netToPay, salaryDetailNote, salarySnapshotOf, stoppedLabel } from './salaryUtils'
 import './SalariesPage.css'
 
 // Total réellement facturé au groupe. `revenue` est la somme des prix payés par
@@ -142,7 +142,10 @@ function Journal({ teacher, monthLabel, close }) {
                       : Array.from({ length: group.studentsCount }, (_, i) => ({ name: `Élève ${i + 1}`, price: group.price }))
                   ).map((entry, i) => (
                     <tr key={`${entry.name}-${i}`}>
-                      <td>{entry.name}</td>
+                      <td>
+                        {entry.name}
+                        {entry.stopped && <small className="journal-stopped">{stoppedLabel(entry)}</small>}
+                      </td>
                       <td>{formatShortDate(entry.registrationDate)}</td>
                       <td>
                         {entry.paid === false

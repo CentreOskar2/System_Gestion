@@ -169,20 +169,24 @@ export async function updateAttendanceEvent(event, { date, type, groupId, subjec
   }
 }
 
-// Qui a pointé : { [compte]: nom }. Un professeur a son compte à part
-// (migration 051). Un nom introuvable n'empêche pas d'afficher les pointages.
-async function fetchAuthorNames(events) {
-  const ids = [...new Set(events.map((event) => event.created_by).filter(Boolean))]
-  if (ids.length === 0) return {}
+// Noms des comptes : { names: { [compte]: nom }, staffIds }. Un professeur a son
+// compte à part (migration 051) ; staffIds : ceux de l'administration. Un nom
+// introuvable n'empêche pas d'afficher les pointages.
+async function fetchPeople(accountIds) {
+  const ids = [...new Set(accountIds.filter(Boolean))]
+  if (ids.length === 0) return { names: {}, staffIds: new Set() }
   const [staff, teachers] = await Promise.all([
     supabase.from('users').select('id, first_name, last_name').in('id', ids),
     supabase.from('teacher_accounts').select('user_id, teachers(first_name, last_name)').in('user_id', ids),
   ])
   const nameOf = (row) => `${row?.first_name || ''} ${row?.last_name || ''}`.trim()
-  return Object.fromEntries([
-    ...(staff.data || []).map((row) => [row.id, nameOf(row)]),
-    ...(teachers.data || []).map((row) => [row.user_id, `Prof. ${nameOf(row.teachers)}`]),
-  ])
+  return {
+    names: Object.fromEntries([
+      ...(staff.data || []).map((row) => [row.id, nameOf(row)]),
+      ...(teachers.data || []).map((row) => [row.user_id, `Prof. ${nameOf(row.teachers)}`]),
+    ]),
+    staffIds: new Set((staff.data || []).map((row) => row.id)),
+  }
 }
 
 // Pointages d'un élève, avec leur matière et leur groupe. `month` : 'AAAA-MM'
@@ -206,73 +210,124 @@ export async function fetchStudentEvents(studentId, month = null) {
     ;({ data, error } = await query('event_type, detail, event_date, group_id, groups(name)'))
   }
   if (error) throw new Error(error.message)
-  const authors = await fetchAuthorNames(data || [])
+  const { names } = await fetchPeople((data || []).map((event) => event.created_by))
   return (data || []).map((event) => ({
     ...event,
     student_id: studentId,
-    authorName: authors[event.created_by] || '',
+    authorName: names[event.created_by] || '',
     subjectName: event.subjects?.name || '',
     groupName: event.groups?.name || '',
   }))
 }
 
-// Pointages d'un jour, tous élèves confondus (page Pointages). La jointure
-// `inner` écarte les élèves que ce compte n'a pas le droit de lire.
-export async function fetchDayEvents(date) {
+// Page Pointages, tous élèves confondus. La jointure `inner` écarte les élèves
+// que ce compte n'a pas le droit de lire.
+const PAGE_FIELDS =
+  'id, student_id, group_id, subject_id, event_type, event_date, detail, created_at, created_by, ' +
+  'parents_notified_at, parents_notified_by, confirmed_at, confirmed_by, ' +
+  'students!inner(first_name, last_name, phone1, branch_id), subjects(name), groups(name)'
+
+async function fetchPageEvents(filter) {
   const { data, error } = await fetchAllRows(() =>
-    supabase
-      .from('student_events')
-      .select('student_id, group_id, subject_id, event_type, event_date, detail, created_at, created_by, parents_notified_at, students!inner(first_name, last_name, phone1), subjects(name), groups(name)')
-      .eq('event_date', date)
-      .order('student_id')
-      .order('event_type')
-      .order('group_id')
-      .order('subject_id')
+    filter(supabase.from('student_events').select(PAGE_FIELDS)).order('id')
   )
-  if (error) throw notifiedColumnError(error)
-  const authors = await fetchAuthorNames(data)
+  if (error) throw attendanceError(error)
+  const { names, staffIds } = await fetchPeople(
+    data.flatMap((event) => [event.created_by, event.parents_notified_by, event.confirmed_by])
+  )
   return data.map((event) => ({
     ...event,
     created_at: event.created_at || '',
     studentName: `${event.students.first_name || ''} ${event.students.last_name || ''}`.trim(),
     phone: event.students.phone1 || '',
+    branchId: event.students.branch_id || null,
     subjectName: event.subjects?.name || '',
     groupName: event.groups?.name || '',
-    authorName: authors[event.created_by] || '',
+    authorName: names[event.created_by] || '',
+    notifiedByName: names[event.parents_notified_by] || '',
+    confirmedByName: names[event.confirmed_by] || '',
+    byStaff: staffIds.has(event.created_by),
   }))
 }
 
-function notifiedColumnError(error) {
-  return new Error(
-    /parents_notified_at|created_by/.test(error.message || '')
-      ? 'Exécutez la migration 051_securite_et_espace_professeur.sql (dernière version) dans l’éditeur SQL de Supabase.'
-      : error.message
+// Pointages d'un jour.
+export function fetchDayEvents(date) {
+  return fetchPageEvents((query) => query.eq('event_date', date))
+}
+
+// Pointages pas encore confirmés, créés depuis `since` (Date).
+export function fetchUnconfirmedEvents(since) {
+  return fetchPageEvents((query) =>
+    query.is('confirmed_at', null).not('created_by', 'is', null).gte('created_at', since.toISOString())
   )
 }
 
-// Note que les parents ont reçu ces pointages. Un par un, et non « tous ceux du
-// jour » : un professeur a pu en ajouter depuis, absents du message.
+function attendanceError(error) {
+  const message = error.message || ''
+  if (/confirmed_|parents_notified_by/.test(message)) {
+    return new Error('Exécutez la migration 052_liste_pointages.sql dans l’éditeur SQL de Supabase.')
+  }
+  return new Error(
+    /parents_notified_at|created_by/.test(message)
+      ? 'Exécutez la migration 051_securite_et_espace_professeur.sql (dernière version) dans l’éditeur SQL de Supabase.'
+      : message
+  )
+}
+
+async function currentUserId() {
+  const { data } = await supabase.auth.getSession()
+  return data.session?.user?.id || null
+}
+
+const CHANGED_MESSAGE =
+  'Un pointage vient d’être modifié par le professeur ou traité par un collègue. La liste est à jour, vérifiez-la.'
+
+// Confirme des pointages : ils quittent la liste pour l'historique. Retrouvés
+// par leur id : un professeur qui corrige sa saisie crée une nouvelle ligne, on
+// ne confirme donc jamais autre chose que ce qui était affiché.
+export async function confirmEvents(events) {
+  const { data, error } = await supabase
+    .from('student_events')
+    .update({ confirmed_at: new Date().toISOString(), confirmed_by: await currentUserId() })
+    .in('id', events.map((event) => event.id))
+    .is('confirmed_at', null)
+    .select('id')
+  if (error) throw attendanceError(error)
+  if (data.length < events.length) throw new Error(CHANGED_MESSAGE)
+}
+
+// Confirmé par erreur : retour dans la liste.
+export async function reopenEvents(events) {
+  const { error } = await supabase
+    .from('student_events')
+    .update({ confirmed_at: null, confirmed_by: null })
+    .in('id', events.map((event) => event.id))
+  if (error) throw attendanceError(error)
+}
+
+// Note que WhatsApp a été ouvert pour ces pointages. Un par un, et non « tous
+// ceux du jour » : un professeur a pu en ajouter depuis, absents du message.
 export async function markEventsNotified(events) {
-  const mark = (event, value) => matchEvent(supabase.from('student_events').update({ parents_notified_at: value }), event)
+  const mark = (event, at, by) =>
+    matchEvent(supabase.from('student_events').update({ parents_notified_at: at, parents_notified_by: by }), event)
   const now = new Date().toISOString()
+  const userId = await currentUserId()
   const results = await Promise.all(
     events.map((event) => {
-      const request = mark(event, now)
-      // Affiché « à envoyer » : si un collègue vient de l'envoyer, aucune ligne
-      // ne correspond et le message ne part pas deux fois.
+      const request = mark(event, now, userId)
+      // Affiché « pas encore envoyé » : si un collègue vient de l'envoyer, aucune
+      // ligne ne correspond et le message ne part pas deux fois.
       return (event.parents_notified_at === null ? request.is('parents_notified_at', null) : request).select('event_type')
     })
   )
   const done = events.filter((_, index) => results[index].data?.length > 0)
   if (done.length < events.length) {
     // Le message ne partira pas : ce qui vient d'être noté « envoyé » est remis.
-    await Promise.all(done.map((event) => mark(event, event.parents_notified_at ?? null)))
+    await Promise.all(done.map((event) => mark(event, event.parents_notified_at ?? null, event.parents_notified_by ?? null)))
   }
   const failed = results.find((result) => result.error)
-  if (failed) throw notifiedColumnError(failed.error)
-  if (done.length < events.length) {
-    throw new Error('Un pointage vient d’être modifié, supprimé ou déjà envoyé. Rien n’est parti : la liste est à jour, vérifiez-la.')
-  }
+  if (failed) throw attendanceError(failed.error)
+  if (done.length < events.length) throw new Error(`Le message n’est pas parti. ${CHANGED_MESSAGE}`)
 }
 
 // « Maths — 3AC G1 », « 3AC G1 » (forfait ou pointage d'avant la matière).

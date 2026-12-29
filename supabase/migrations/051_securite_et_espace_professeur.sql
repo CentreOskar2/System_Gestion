@@ -191,7 +191,9 @@ $$;
 -- ------------------------------------------------------------
 alter table public.student_events
   add column if not exists created_by uuid default auth.uid(),
-  add column if not exists parents_notified_at timestamptz;
+  add column if not exists parents_notified_at timestamptz,
+  -- Lu par les fonctions des professeurs ci-dessous (voir la migration 052).
+  add column if not exists confirmed_at timestamptz;
 
 -- ------------------------------------------------------------
 -- C. Espace professeur
@@ -293,8 +295,10 @@ begin
           select jsonb_agg(jsonb_build_object(
             'type', e.event_type::text,
             'detail', coalesce(e.detail::text, ''),
-            -- Modifiable par lui : le sien, tant que les parents ne l'ont pas reçu.
-            'mine', e.created_by is not distinct from auth.uid() and e.parents_notified_at is null))
+            -- Modifiable par lui : le sien, tant que l'administration ne l'a ni
+            -- envoyé aux parents ni confirmé.
+            'mine', e.created_by is not distinct from auth.uid()
+              and e.parents_notified_at is null and e.confirmed_at is null))
           from public.student_events e
           where e.student_id = r.student_id
             and e.group_id = p_group
@@ -311,7 +315,7 @@ $$;
 -- Enregistre le pointage du jour pour les élèves de p_entries :
 --   [{ "student_id": "...", "events": [{ "type": "absence", "detail": "" }] }]
 -- Pour chacun, la liste remplace ce que CE professeur avait pointé
--- aujourd'hui. Ce que l'administration a saisi, ou déjà envoyé aux parents,
+-- aujourd'hui. Ce que l'administration a saisi, envoyé aux parents ou confirmé
 -- n'est jamais touché.
 -- p_date : jour affiché à l'écran, refusé s'il n'est plus celui du centre.
 create or replace function public.teacher_save_attendance(
@@ -358,7 +362,8 @@ begin
       and e.subject_id is not distinct from p_subject
       and e.event_date::text = v_today::text
       and e.created_by = auth.uid()
-      and e.parents_notified_at is null;
+      and e.parents_notified_at is null
+      and e.confirmed_at is null;
 
     for v_event in select value from jsonb_array_elements(coalesce(v_entry -> 'events', '[]'::jsonb)) loop
       v_type := v_event ->> 'type';
@@ -373,7 +378,7 @@ begin
         (student_id, group_id, subject_id, event_date, event_type, detail, created_at, created_by)
       select v_student, p_group, p_subject, v_today, v_type,
         nullif(left(btrim(coalesce(v_event ->> 'detail', '')), 300), ''), now(), auth.uid()
-      -- Déjà saisi par l'administration, ou déjà envoyé : pas de doublon.
+      -- Déjà saisi, envoyé ou confirmé par l'administration : pas de doublon.
       where not exists (
         select 1 from public.student_events e
         where e.student_id = v_student

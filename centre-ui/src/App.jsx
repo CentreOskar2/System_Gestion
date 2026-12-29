@@ -34,7 +34,7 @@ const sidebarSections = [
     items: [
       { label: 'Dashboard', icon: 'grid', path: '/dashboard', requiredPerm: 'dashboard' },
       { label: 'Étudiants', icon: 'users', path: '/students', requiredPerm: 'students' },
-      { label: 'Pointages', icon: 'calendar', path: '/pointages', requiredPerm: 'students' },
+      { label: 'Pointages', icon: 'calendar', path: '/pointages', requiredPerm: 'attendance' },
       { label: 'Groupes', icon: 'layers', path: '/groups', requiredPerm: 'groups' },
       { label: 'Professeurs', icon: 'cap', path: '/teachers', requiredPerm: 'teachers' },
       {
@@ -133,7 +133,7 @@ function App() {
               <Route element={<DashboardLayout />}>
                 <Route path="/dashboard" element={<ProtectedRoute requiredPerm="dashboard"><Dashboard /></ProtectedRoute>} />
                 <Route path="/students" element={<ProtectedRoute requiredPerm="students"><Students /></ProtectedRoute>} />
-                <Route path="/pointages" element={<ProtectedRoute requiredPerm="students"><AttendancePage /></ProtectedRoute>} />
+                <Route path="/pointages" element={<ProtectedRoute requiredPerm="attendance"><AttendancePage /></ProtectedRoute>} />
                 <Route path="/groups" element={<ProtectedRoute requiredPerm="groups"><Groups /></ProtectedRoute>} />
                 <Route path="/teachers" element={<ProtectedRoute requiredPerm="teachers"><Teachers /></ProtectedRoute>} />
                 <Route path="/accounting/fees" element={<ProtectedRoute requiredPerm="tuition"><FeesPage /></ProtectedRoute>} />

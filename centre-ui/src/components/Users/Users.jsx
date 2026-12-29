@@ -6,11 +6,12 @@ import './Users.css'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
 
-const allPermissions = ['Dashboard', 'Étudiants', 'Groupes', 'Professeurs', 'Frais de scolarité', 'Retards & Impayés', 'Salaires Profs', 'Charges', 'Avances des profs', 'Bénéfice net', 'Paramètres', 'Administration (Utilisateurs & Succursales)']
+const allPermissions = ['Dashboard', 'Étudiants', 'Pointages', 'Groupes', 'Professeurs', 'Frais de scolarité', 'Retards & Impayés', 'Salaires Profs', 'Charges', 'Avances des profs', 'Bénéfice net', 'Paramètres', 'Administration (Utilisateurs & Succursales)']
 
 const permColumn = {
   'Dashboard': 'dashboard',
   'Étudiants': 'students',
+  'Pointages': 'attendance',
   'Groupes': 'groups',
   'Professeurs': 'teachers',
   'Frais de scolarité': 'tuition',
@@ -25,11 +26,18 @@ const permColumn = {
 
 // Permissions ajoutées après la fonction serveur create-user : elle les
 // refuserait. Elles s'enregistrent donc juste après la création du compte.
-const LATER_PERMISSIONS = ['teacher_advances']
+const LATER_PERMISSIONS = ['teacher_advances', 'attendance']
 
-// Colonne ajoutée par la migration 044 : tant qu'elle n'a pas été exécutée,
-// l'enregistrement des permissions échoue sur elle.
+// Jamais cochées d'office sur un nouveau compte : les avances touchent à la paie,
+// et la liste des pointages est réservée à celles qui en sont chargées.
+const OPT_IN_PERMISSIONS = ['Avances des profs', 'Pointages']
+
+// Colonnes ajoutées par les migrations 044 et 052 : tant qu'elles n'ont pas été
+// exécutées, l'enregistrement des permissions échoue sur elles.
 function permissionErrorMessage(error) {
+  if (/attendance/.test(error?.message || '')) {
+    return "La permission « Pointages » n'existe pas encore dans la base : exécutez supabase/migrations/052_liste_pointages.sql dans l'éditeur SQL de Supabase."
+  }
   return /teacher_advances/.test(error?.message || '')
     ? "La permission « Avances des profs » n'existe pas encore dans la base : exécutez supabase/migrations/044_permission_avances_profs.sql dans l'éditeur SQL de Supabase."
     : error?.message || 'Impossible d’enregistrer les permissions'
@@ -42,8 +50,7 @@ const Close = () => <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></
 function Toggle({ checked, onChange }) { return <label className="user-switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><i /></label> }
 
 function UserModal({ user, branchList, onClose, onSave }) {
-  // Les avances des profs touchent à la paie : jamais cochées d'office.
-  const blank = { firstName: '', lastName: '', email: '', password: '', role: 'secretary', assignedIds: [], permissions: allPermissions.filter((label) => label !== 'Avances des profs'), active: true }
+  const blank = { firstName: '', lastName: '', email: '', password: '', role: 'secretary', assignedIds: [], permissions: allPermissions.filter((label) => !OPT_IN_PERMISSIONS.includes(label)), active: true }
   const [form, setForm] = useState(user ? {
     firstName: user.firstName,
     lastName: user.lastName,
@@ -81,7 +88,7 @@ function UserModal({ user, branchList, onClose, onSave }) {
       <label>Mot de passe {edit && <em>(vide = conserver)</em>}<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required={!edit} /></label>
       <label>Rôle *<select value={form.role} onChange={(e) => set('role', e.target.value)}><option value="secretary">Secrétaire</option><option value="super_admin">Super Admin</option></select></label>
       {form.role !== 'super_admin' && <><fieldset className="user-branches"><legend>Succursale(s) assignée(s) *</legend>{branchList.map((b) => <label key={b.id}><input type="checkbox" checked={form.assignedIds.includes(b.id)} onChange={() => toggleArray('assignedIds', b.id)} />{b.name}</label>)}</fieldset>
-      <fieldset className="user-permissions"><legend>Permissions d'accès <small><button type="button" onClick={() => set('permissions', allPermissions)}>Tout</button> · <button type="button" onClick={() => set('permissions', [])}>Aucune</button></small></legend><b>GÉNÉRAL</b><div>{allPermissions.slice(0, 4).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div><b>COMPTABILITÉ</b><div>{allPermissions.slice(4, 10).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div><b>ADMINISTRATION</b><div>{allPermissions.slice(10).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div></fieldset></>}
+      <fieldset className="user-permissions"><legend>Permissions d'accès <small><button type="button" onClick={() => set('permissions', allPermissions)}>Tout</button> · <button type="button" onClick={() => set('permissions', [])}>Aucune</button></small></legend><b>GÉNÉRAL</b><div>{allPermissions.slice(0, 5).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div><b>COMPTABILITÉ</b><div>{allPermissions.slice(5, 11).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div><b>ADMINISTRATION</b><div>{allPermissions.slice(11).map((item) => <label key={item}><input type="checkbox" checked={form.permissions.includes(item)} onChange={() => toggleArray('permissions', item)} />{item}</label>)}</div></fieldset></>}
       <div className="user-status"><div><strong>Statut</strong><p>Un compte inactif ne peut pas se connecter.</p></div><span>{form.active ? 'Actif' : 'Inactif'}</span><Toggle checked={form.active} onChange={(active) => set('active', active)} /></div>
       {error && <div className="user-error" style={{ color: '#e74c3c', background: '#fdf0ef', padding: '0.75rem', borderRadius: '6px', fontSize: '0.85rem', marginBottom: '0.75rem' }}>{error}</div>}
       <footer><button type="button" className="user-cancel" onClick={onClose}>Annuler</button><button className="user-save" disabled={saving}>{saving ? 'Enregistrement...' : 'Enregistrer'}</button></footer>

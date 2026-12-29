@@ -141,3 +141,5 @@
 
 .journal-note{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:#fff0d8;color:#6d4300;font-size:.75rem}
 .salary-departure{display:block;margin-top:3px;color:#647088}
+
+.journal-stopped{display:block;color:#a14a05;font-size:.68rem;font-weight:650}

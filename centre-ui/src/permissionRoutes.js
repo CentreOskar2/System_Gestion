@@ -5,6 +5,7 @@ export const PERMISSION_ROUTES = [
   { perm: 'teacher_space', path: '/prof' },
   { perm: 'dashboard', path: '/dashboard' },
   { perm: 'students', path: '/students' },
+  { perm: 'attendance', path: '/pointages' },
   { perm: 'groups', path: '/groups' },
   { perm: 'teachers', path: '/teachers' },
   { perm: 'tuition', path: '/accounting/fees' },

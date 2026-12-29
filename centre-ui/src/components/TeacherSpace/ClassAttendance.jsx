@@ -139,7 +139,7 @@ export default function ClassAttendance({ item, draft, setDraft, onBack }) {
           {students.map((student, index) => {
             const events = eventsOf(student)
             const isOn = (type) => events.some((event) => event.type === type)
-            // Saisi par l'administration, ou déjà envoyé aux parents : visible, mais
+            // Saisi, envoyé aux parents ou confirmé par l'administration : visible, mais
             // pas modifiable ici.
             const locked = student.events.filter((event) => !event.mine)
             const isLocked = (type) => locked.some((event) => event.type === type)
@@ -227,7 +227,7 @@ export default function ClassAttendance({ item, draft, setDraft, onBack }) {
                     ))}
                     {locked.length > 0 && (
                       <p className="prof-locked">
-                        Saisi par l’administration ou déjà envoyé aux parents, non modifiable ici : {locked.map((event) => itemById[event.type]?.text || event.type).join(', ')}.
+                        Saisi ou déjà traité par l’administration, non modifiable ici : {locked.map((event) => itemById[event.type]?.text || event.type).join(', ')}.
                       </p>
                     )}
                   </div>
