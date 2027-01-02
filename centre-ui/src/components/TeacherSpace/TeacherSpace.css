@@ -31,6 +31,17 @@
 .prof-classes em { margin-top: 3px; color: #a14a05; font-size: .85rem; font-style: normal; font-weight: 700; }
 .prof-classes i { flex: 0 0 auto; color: #2348bd; font-size: .9rem; font-style: normal; font-weight: 700; }
 
+.prof-day { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin-bottom: 14px; padding: 12px; border: 1px solid #e2e8f2; border-radius: 14px; background: #fff; }
+.prof-day.is-past { border-color: #e9bd7d; background: #fffaf0; }
+.prof-day label { flex: 1; min-width: 0; }
+.prof-day label span { display: block; margin-bottom: 5px; color: #5d6a80; font-size: .87rem; font-weight: 650; }
+.prof-day input { display: block; width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1.5px solid #cfd8e6; border-radius: 11px; background: #fff; color: #172033; font: inherit; font-size: 17px; font-weight: 700; }
+.prof-day input[aria-invalid='true'] { border-color: #c93434; }
+.prof-day button { flex: 0 0 auto; height: 48px; padding: 0 14px; border: 0; border-radius: 11px; background: #315fec; color: #fff; font-weight: 700; }
+.prof-day p { flex: 1 0 100%; margin: 0; color: #5d6a80; font-size: .9rem; }
+.prof-day.is-past p { color: #a14a05; font-weight: 700; }
+.prof-other-day { display: block; width: 100%; min-height: 46px; margin-bottom: 14px; padding: 8px 12px; border: 1px dashed #d98a2b; border-radius: 12px; background: #fffaf0; color: #a14a05; font-size: .9rem; font-weight: 700; }
+
 .prof-summary { margin: 0 0 12px; color: #5d6a80; font-size: .92rem; }
 .prof-summary b { color: #172033; }
 

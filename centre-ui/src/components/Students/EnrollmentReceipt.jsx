@@ -3,7 +3,8 @@ import { initials } from './utils/studentHelpers'
 import { getPrice, isPackageLevel, packageAmount } from './enrollment/enrollmentApi'
 import { formatFrenchDate } from '../Accounting/monthUtils'
 import { safeFilename } from '../../utils/exportToPdf'
-import { downloadPdfDocument, printPdfDocument } from '../pdf/downloadPdf'
+import { downloadPdfDocument } from '../pdf/downloadPdf'
+import { printReceipt } from '../pdf/printReceipt'
 import EnrollmentReceiptPdf from '../pdf/EnrollmentReceiptPdf'
 import { registrationFeeStatusLabel } from '../Accounting/registrationFeesApi'
 import { firstMonthStatusLabel } from '../Accounting/subjectPaymentsApi'
@@ -40,7 +41,7 @@ export default function EnrollmentReceipt({ form, close, catalog, registrationFe
     setIsExporting(true)
     setPrintError('')
     try {
-      await printPdfDocument(receiptPdf)
+      await printReceipt(receiptPdf)
     } catch (err) {
       console.error(err)
       setPrintError("L'impression n'a pas pu être lancée. Réessayez ou téléchargez le reçu.")

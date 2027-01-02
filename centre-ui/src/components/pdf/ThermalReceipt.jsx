@@ -9,6 +9,8 @@ import { BRAND_NAME, LOGO_SRC, PDF_FONT_FAMILY, formatMoney } from './pdfStyles'
 //   Un PDF A4 était réduit à ~35 % pour tenir sur 80 mm : texte illisible.
 // - Tout est en noir pur, sans fond coloré ni gris : la tête thermique ne fait
 //   que du noir/blanc, les gris clairs sortent tramés ou disparaissent.
+// - À l'impression, printReceipt.js traduit ce modèle en page web : n'utiliser
+//   ici que Page, View, Text et Image.
 // - Les marges latérales (5 mm) absorbent la zone non imprimable du rouleau.
 const INK = '#000000'
 const PAPER_WIDTH = '80mm'
@@ -35,7 +37,7 @@ const s = StyleSheet.create({
   strongSeparator: { marginVertical: 7, borderBottom: `1.5pt solid ${INK}` },
   title: { lineHeight: LINE, fontSize: 11.5, fontWeight: 700, textAlign: 'center', textTransform: 'uppercase' },
   infoRow: { flexDirection: 'row', marginTop: 2 },
-  infoLabel: { width: 62 },
+  infoLabel: { width: 68 },
   infoValue: { flex: 1, fontWeight: 700 },
   sectionTitle: { lineHeight: LINE, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', marginBottom: 3 },
   lineRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2.5 },

@@ -23,7 +23,7 @@ import { fetchRegistrationFees, fetchRegistrationFeeRevenue, recordRegistrationF
 import { formationCashPayments, formationMonthSummary, receivedIn, registrationCashOf } from './revenueSummary'
 import RegistrationFeeModal from './RegistrationFeeModal'
 import RegistrationFeeBadge from './RegistrationFeeBadge'
-import { printPdfDocument } from '../pdf/downloadPdf'
+import { printReceipt } from '../pdf/printReceipt'
 import RegistrationFeeReceiptPdf from '../pdf/RegistrationFeeReceiptPdf'
 import FormationFeeReceiptPdf from '../pdf/FormationFeeReceiptPdf'
 import DailyHistoryPanel from './DailyHistoryPanel'
@@ -371,7 +371,7 @@ export default function FormationFeesPage() {
   // Comme pour la scolarité, le reçu est daté de l'échéance du mois.
   const printFormationReceipt = async (row, month, amount) => {
     try {
-      await printPdfDocument(
+      await printReceipt(
         <FormationFeeReceiptPdf
           student={{ name: row.studentName, code: row.code, photoUrl: row.photoUrl }}
           formationName={row.formationName}
@@ -409,7 +409,7 @@ export default function FormationFeesPage() {
       setRegistrationFees((prev) => ({ ...prev, [row.studentId]: fee }))
       setFeeModal(null)
       try {
-        await printPdfDocument(
+        await printReceipt(
           <RegistrationFeeReceiptPdf
             student={{ name: row.studentName, code: row.code, level: row.formationName, photoUrl: row.photoUrl }}
             amount={paidNow}

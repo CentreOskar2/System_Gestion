@@ -6,7 +6,8 @@ import { supabase } from '../../supabaseClient'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { safeFilename } from '../../utils/exportToPdf'
-import { downloadPdfDocument, printPdfDocument } from '../pdf/downloadPdf'
+import { downloadPdfDocument } from '../pdf/downloadPdf'
+import { printReceipt } from '../pdf/printReceipt'
 import FeeReceiptPdf, { FeeReceiptsPdf } from '../pdf/FeeReceiptPdf'
 import StudentsFilters from '../Students/StudentsFilters'
 import useStudentFilters from '../Students/useStudentFilters'
@@ -214,7 +215,7 @@ function Receipt({ receipts, close, catalog }) {
     setIsExporting(true)
     setPrintError('')
     try {
-      await printPdfDocument(<FeeReceiptsPdf receipts={allReceipts} dateLabelFor={dateLabelFor} />)
+      await printReceipt(<FeeReceiptsPdf receipts={allReceipts} dateLabelFor={dateLabelFor} />)
     } catch (err) {
       console.error(err)
       setPrintError("L'impression n'a pas pu être lancée. Réessayez ou téléchargez le reçu.")
@@ -342,7 +343,7 @@ function RegistrationFeeReceipt({ student, amount, dueAmount = amount, paidBefor
     setIsExporting(true)
     setPrintError('')
     try {
-      await printPdfDocument(receiptPdf)
+      await printReceipt(receiptPdf)
     } catch (err) {
       console.error(err)
       setPrintError("L'impression n'a pas pu être lancée. Réessayez ou téléchargez le reçu.")
