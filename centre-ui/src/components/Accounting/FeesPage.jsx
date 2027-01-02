@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Header from '../shared/Header'
-import { Banknote, CalendarPlus, Check, Pencil, Printer, Search, TrendingUp, Users, Wallet } from 'lucide-react'
+import { Banknote, CalendarPlus, Check, Pencil, Printer, TrendingUp, Users, Wallet } from 'lucide-react'
 import { supabase } from '../../supabaseClient'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { safeFilename } from '../../utils/exportToPdf'
 import { downloadPdfDocument, printPdfDocument } from '../pdf/downloadPdf'
 import FeeReceiptPdf, { FeeReceiptsPdf } from '../pdf/FeeReceiptPdf'
-import { syncSubscriptions, isPackageLevel, packagePrice, teacherForGroupSubject } from '../Students/enrollment/enrollmentApi'
+import StudentsFilters from '../Students/StudentsFilters'
+import useStudentFilters from '../Students/useStudentFilters'
+import { fetchStudentMemberships, syncSubscriptions, isPackageLevel, packagePrice, teacherForGroupSubject } from '../Students/enrollment/enrollmentApi'
 import { initials } from '../Students/utils/studentHelpers'
 import {
   accountingDayBucket,
@@ -484,7 +486,7 @@ export default function FeesPage() {
   const [catalog, setCatalog] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
+  const [memberships, setMemberships] = useState(null) // groupes et formations des élèves, pour les filtres
   const [schoolYearStart, setSchoolYearStart] = useState(() => String(schoolYearStartOfMonth(currentMonthKey())))
   const [activeView, setActiveView] = useState('calendar')
   const [selected, setSelected] = useState(null)
@@ -575,6 +577,22 @@ export default function FeesPage() {
     }
   }, [selectedBranch])
 
+  // Relu après chaque modification d'un élève, qui a pu changer de groupe. En
+  // cas d'échec, seuls les filtres par groupe et par formation sont incomplets.
+  const isEditing = Boolean(editing)
+  useEffect(() => {
+    if (isEditing) return undefined
+    let active = true
+    fetchStudentMemberships()
+      .then((rows) => {
+        if (active) setMemberships(rows)
+      })
+      .catch((err) => console.error(err))
+    return () => {
+      active = false
+    }
+  }, [isEditing])
+
   useEffect(() => {
     const timer = window.setInterval(() => setNowTick(Date.now()), 60000)
     return () => window.clearInterval(timer)
@@ -647,13 +665,23 @@ export default function FeesPage() {
   // Un inscrit « formation seule » n'a pas de niveau scolaire : il n'a donc rien
   // à faire dans le calendrier de scolarité. Sa facturation vit entièrement sur
   // la page Frais de formation.
-  const shown = useMemo(
+  const schoolStudents = useMemo(
     () =>
-      students.filter(
-        (s) => s.level_id && `${s.name} ${s.code}`.toLowerCase().includes(query.toLowerCase())
-      ),
-    [students, query]
+      students
+        .filter((s) => s.level_id)
+        .map((s) => ({
+          ...s,
+          groupIds: [
+            ...new Set([
+              ...(memberships?.groupIdsByStudent[s.id] || []),
+              ...s.chosen.map((name) => s.subjectDetails[name]?.group_id).filter(Boolean),
+            ]),
+          ],
+          formations: memberships?.formationsByStudent[s.id] || [],
+        })),
+    [students, memberships]
   )
+  const { shownStudents: shown, filterProps } = useStudentFilters({ items: schoolStudents, catalog, formationsTab: false })
 
   // Jour comptable courant (rollover à 3h), à minuit : borne les mois déjà exigibles.
   const today = useMemo(() => parseLocalDate(accountingDayBucket(new Date(nowTick))), [nowTick])
@@ -1912,10 +1940,7 @@ export default function FeesPage() {
           </article>
         </section>
         {error && <div className="fees-error">Erreur : {error}</div>}
-        <label className="fees-search">
-          <Search size={22} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un élève..." />
-        </label>
+        {activeView === 'calendar' && !loading && <StudentsFilters {...filterProps} />}
         {activeView === 'history' ? (
           <DailyHistoryPanel
             payments={scopedPayments}

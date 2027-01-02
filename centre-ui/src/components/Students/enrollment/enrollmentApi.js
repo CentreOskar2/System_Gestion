@@ -781,40 +781,9 @@ export async function reactivateAllStudents(branchId = null) {
   await setAllStudentsStatus('active', branchId)
 }
 
-export async function fetchStudents(branchId = null) {
-  // Les lectures ci-dessous passent par fetchAllRows : ces tables dépassent ou
-  // approchent la limite de 1000 lignes de Supabase, au-delà de laquelle les
-  // élèves les plus récents disparaissaient sans erreur.
-  const { data, error } = await fetchAllRows(() => {
-    const query = supabase
-      .from('students')
-      .select('*, branches(name), levels(name, cycle_id, fixed_price, cycles(name, has_fixed_price)), cycles(name), study_branches(name)')
-      .order('created_at', { ascending: false })
-      .order('id')
-    return branchId && branchId !== 'all' ? query.eq('branch_id', branchId) : query
-  })
-  if (error) throw new Error(error.message)
-
-  const { data: subs, error: subsError } = await fetchAllRows(() =>
-    supabase
-      .from('student_subscriptions')
-      .select('student_id, subject_id, teacher_id, group_id, pricing_type, monthly_price, subjects(name), teachers(first_name,last_name), groups(name, filiere_id)')
-      .order('id')
-  )
-  if (subsError) throw new Error(subsError.message)
-
-  const { data: filieres, error: filieresError } = await supabase
-    .from('study_branches')
-    .select('id, name')
-  if (filieresError) throw new Error(filieresError.message)
-  const filiereNameById = Object.fromEntries((filieres || []).map((f) => [f.id, f.name]))
-
-  const subsByStudent = {}
-  for (const sub of subs || []) {
-    if (!subsByStudent[sub.student_id]) subsByStudent[sub.student_id] = []
-    subsByStudent[sub.student_id].push(sub)
-  }
-
+// Groupes et formations de chaque élève, par identifiant d'élève : de quoi le
+// retrouver dans les filtres (voir useStudentFilters).
+export async function fetchStudentMemberships() {
   // Appartenance reelle aux groupes. `groupSelections` ci-dessous est deduit des
   // abonnements par matiere (student_subscriptions) : il sert au formulaire
   // d'inscription et ne doit pas changer. Mais un eleve ajoute a un groupe
@@ -868,6 +837,45 @@ export async function fetchStudents(branchId = null) {
       manualPrice: row.pricing_type === 'manual' ? String(row.monthly_price ?? '') : '',
     })
   }
+
+  return { groupIdsByStudent, formationsByStudent }
+}
+
+export async function fetchStudents(branchId = null) {
+  // Les lectures ci-dessous passent par fetchAllRows : ces tables dépassent ou
+  // approchent la limite de 1000 lignes de Supabase, au-delà de laquelle les
+  // élèves les plus récents disparaissaient sans erreur.
+  const { data, error } = await fetchAllRows(() => {
+    const query = supabase
+      .from('students')
+      .select('*, branches(name), levels(name, cycle_id, fixed_price, cycles(name, has_fixed_price)), cycles(name), study_branches(name)')
+      .order('created_at', { ascending: false })
+      .order('id')
+    return branchId && branchId !== 'all' ? query.eq('branch_id', branchId) : query
+  })
+  if (error) throw new Error(error.message)
+
+  const { data: subs, error: subsError } = await fetchAllRows(() =>
+    supabase
+      .from('student_subscriptions')
+      .select('student_id, subject_id, teacher_id, group_id, pricing_type, monthly_price, subjects(name), teachers(first_name,last_name), groups(name, filiere_id)')
+      .order('id')
+  )
+  if (subsError) throw new Error(subsError.message)
+
+  const { data: filieres, error: filieresError } = await supabase
+    .from('study_branches')
+    .select('id, name')
+  if (filieresError) throw new Error(filieresError.message)
+  const filiereNameById = Object.fromEntries((filieres || []).map((f) => [f.id, f.name]))
+
+  const subsByStudent = {}
+  for (const sub of subs || []) {
+    if (!subsByStudent[sub.student_id]) subsByStudent[sub.student_id] = []
+    subsByStudent[sub.student_id].push(sub)
+  }
+
+  const { groupIdsByStudent, formationsByStudent } = await fetchStudentMemberships()
 
   return (data || []).map((s) => {
     const list = subsByStudent[s.id] || []

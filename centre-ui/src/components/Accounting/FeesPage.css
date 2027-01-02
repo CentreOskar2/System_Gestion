@@ -1268,3 +1268,6 @@
 @media (min-width: 901px) {
   .fee-stats:has(> article:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Filtres des élèves (partagés avec la page Étudiants), sous les cartes. */
+.fees-content > .cycle-tabs { margin-top: 28px; }

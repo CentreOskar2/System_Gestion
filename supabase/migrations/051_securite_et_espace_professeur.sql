@@ -437,4 +437,5 @@ where p.pronamespace = 'public'::regnamespace
   and p.prorettype <> 'trigger'::regtype
   and has_function_privilege('authenticated', p.oid, 'execute')
   and p.proname not in ('is_active_staff', 'is_platform_admin', 'is_super_admin', 'next_registration_number',
-    'teacher_me', 'teacher_classes', 'teacher_class_attendance', 'teacher_save_attendance');
+    'teacher_me', 'teacher_classes', 'teacher_class_attendance', 'teacher_save_attendance',
+    'teacher_class_grades', 'teacher_save_grades');

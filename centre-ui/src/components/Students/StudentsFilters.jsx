@@ -14,6 +14,8 @@ export default function StudentsFilters({
   groups,
   activeGroup,
   onGroupChange,
+  activeStatus = '',
+  onStatusChange,
   // Onglet Formations : la formation et son niveau remplacent le niveau
   // scolaire et la matière. Ailleurs, une case Formation s'ajoute aux filtres,
   // avec un choix `anyFormationValue` pour « au moins une formation ».
@@ -64,6 +66,12 @@ export default function StudentsFilters({
   const groupOptions = [
     { value: '', label: 'Tous les groupes' },
     ...groups.map((group) => ({ value: group.id, label: group.name })),
+  ]
+
+  const statusOptions = [
+    { value: '', label: 'Actifs et inactifs' },
+    { value: 'active', label: 'Actifs seulement' },
+    { value: 'inactive', label: 'Inactifs seulement' },
   ]
 
   return (
@@ -134,8 +142,12 @@ export default function StudentsFilters({
           <Icon name="users" />
           <FilterSelect ariaLabel="Filtrer par groupe" value={activeGroup} options={groupOptions} onChange={onGroupChange} />
         </div>
+        <div className="filter-select">
+          <Icon name="power" />
+          <FilterSelect ariaLabel="Filtrer par statut" value={activeStatus} options={statusOptions} onChange={onStatusChange} />
+        </div>
       </div>
-      <p className="students-count">{studentsCount} élèves affichés</p>
+      <p className="students-count">{studentsCount} élève{studentsCount > 1 ? 's' : ''} affiché{studentsCount > 1 ? 's' : ''}</p>
     </>
   )
 }

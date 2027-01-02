@@ -4,23 +4,27 @@ import { useAuth } from '../../context/AuthContext'
 import { setUnsavedWork } from '../../pwa'
 import Icon from '../Icon'
 import ClassAttendance from './ClassAttendance'
+import ClassGrades from './ClassGrades'
 import InstallHint from './InstallHint'
-import { classKey, fetchTeacherClasses } from './teacherSpaceApi'
+import { classKey, fetchTeacherClasses, hasGrades } from './teacherSpaceApi'
 import './TeacherSpace.css'
 
 const longDate = () =>
   new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
 
-// Espace professeur : ses classes, puis le pointage du jour d'une classe. La
-// classe ouverte est dans l'adresse, pour que le bouton « retour » du téléphone
+// Saisies de l'onglet Notes, à part de celles du pointage.
+const gradesKey = (key) => `${key}:notes`
+
+// Espace professeur : ses classes, puis le pointage du jour ou les notes d'une
+// classe. La classe ouverte est dans l'adresse, pour que le bouton « retour » du téléphone
 // ramène à la liste au lieu de quitter l'application.
 export default function TeacherSpace() {
   const { profile, signOut } = useAuth()
   const [params, setParams] = useSearchParams()
   const [classes, setClasses] = useState(null)
   const [error, setError] = useState('')
-  // Saisies non enregistrées, par classe puis par élève : revenir à la liste
-  // ou changer de classe ne fait rien perdre.
+  // Saisies non enregistrées, par classe puis par élève (ou par note) : revenir
+  // à la liste, changer d'onglet ou de classe ne fait rien perdre.
   const [drafts, setDrafts] = useState({})
 
   const load = useCallback(() => {
@@ -52,7 +56,7 @@ export default function TeacherSpace() {
   }, [])
 
   const leave = () => {
-    if (hasDrafts && !window.confirm("Un pointage n'est pas enregistré. Se déconnecter quand même ?")) return
+    if (hasDrafts && !window.confirm("Une saisie n'est pas enregistrée. Se déconnecter quand même ?")) return
     signOut()
   }
 
@@ -60,13 +64,35 @@ export default function TeacherSpace() {
   const opened = classes?.find((item) => classKey(item) === openKey)
 
   if (opened) {
+    const onGrades = hasGrades(opened) && params.get('vue') === 'notes'
+    const View = onGrades ? ClassGrades : ClassAttendance
+    const draftKey = onGrades ? gradesKey(openKey) : openKey
     return (
-      <ClassAttendance
-        key={openKey}
+      <View
+        key={draftKey}
         item={opened}
-        draft={drafts[openKey] || {}}
+        draft={drafts[draftKey] || {}}
         setDraft={setClassDraft}
+        draftKey={draftKey}
         onBack={() => setParams({}, { replace: true })}
+        tabs={hasGrades(opened) && (
+          <nav className="prof-tabs" aria-label="Pointage ou notes">
+            <button
+              type="button"
+              aria-current={onGrades ? undefined : 'page'}
+              onClick={() => setParams({ classe: openKey }, { replace: true })}
+            >
+              Pointage{pendingOf(openKey) > 0 && <i title="Non enregistré">●</i>}
+            </button>
+            <button
+              type="button"
+              aria-current={onGrades ? 'page' : undefined}
+              onClick={() => setParams({ classe: openKey, vue: 'notes' }, { replace: true })}
+            >
+              Notes{pendingOf(gradesKey(openKey)) > 0 && <i title="Non enregistré">●</i>}
+            </button>
+          </nav>
+        )}
       />
     )
   }
@@ -104,6 +130,7 @@ export default function TeacherSpace() {
                       <b>{item.group_name}</b>
                       <small>{[item.subject_name, item.level_name].filter(Boolean).join(' · ')}</small>
                       {pendingOf(key) > 0 && <em>Pointage non enregistré</em>}
+                      {pendingOf(gradesKey(key)) > 0 && <em>Notes non enregistrées</em>}
                     </span>
                     <i>{item.student_count} élève{item.student_count > 1 ? 's' : ''}</i>
                   </button>

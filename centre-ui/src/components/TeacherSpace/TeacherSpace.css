@@ -65,6 +65,29 @@
 .prof-detail input { width: 100%; height: 46px; padding: 0 12px; border: 1px solid #cfd8e6; border-radius: 11px; background: #fff; color: #172033; font-size: 16px; }
 .prof-locked { margin: 11px 0 0; color: #5d6a80; font-size: .85rem; }
 
+.prof-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #fff; border-bottom: 1px solid #e2e8f2; }
+.prof-tabs button { min-height: 48px; border: 0; border-bottom: 3px solid transparent; background: none; color: #5d6a80; font-size: 1rem; font-weight: 700; }
+.prof-tabs button[aria-current] { border-bottom-color: #315fec; color: #2348bd; }
+.prof-tabs i { margin-left: 6px; color: #a14a05; font-size: .7rem; font-style: normal; vertical-align: middle; }
+
+.prof-sessions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 14px; padding: 4px; border-radius: 13px; background: #e3e8f1; }
+.prof-sessions button { min-height: 44px; border: 0; border-radius: 10px; background: none; color: #4a566b; font-size: .95rem; font-weight: 700; }
+.prof-sessions button[aria-pressed='true'] { background: #fff; color: #2348bd; box-shadow: 0 1px 3px rgba(23, 32, 51, .16); }
+.prof-grade-head { display: flex; align-items: baseline; gap: 10px; padding: 12px 12px 0; }
+.prof-grade-head > small { flex: 0 0 18px; color: #6b778c; font-size: .8rem; text-align: right; }
+.prof-grade-head > b { flex: 1; min-width: 0; font-size: .96rem; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.prof-grade-head > span { flex: 0 0 auto; color: #5d6a80; font-size: .85rem; }
+.prof-grade-head strong { color: #172033; font-size: 1rem; }
+.prof-grades { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px 12px 13px 40px; }
+.prof-grades label { min-width: 0; }
+.prof-grades span, .prof-grades small { display: block; color: #5d6a80; font-size: .78rem; text-align: center; }
+.prof-grades span { margin-bottom: 3px; font-weight: 600; }
+.prof-grades small { margin-top: 3px; color: #a14a05; }
+/* 16px au moins : en dessous, l'iPhone zoome la page quand on touche le champ. */
+.prof-grades input { width: 100%; height: 46px; padding: 0 4px; border: 1.5px solid #cfd8e6; border-radius: 11px; background: #fff; color: #172033; font-size: 17px; font-weight: 700; text-align: center; }
+.prof-grades input.is-changed { border-color: #d98a2b; }
+.prof-grades input[aria-invalid='true'] { border-color: #c93434; background: #fdeeee; color: #a32020; }
+
 .prof-save { position: sticky; bottom: 0; z-index: 5; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #e2e8f2; }
 .prof-save p { margin: 0 0 8px; font-size: .9rem; font-weight: 650; text-align: center; }
 .prof-save .is-error { color: #a32020; }

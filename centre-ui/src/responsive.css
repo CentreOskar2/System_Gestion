@@ -102,9 +102,9 @@ body {
 /* Les filtres élèves imposaient `1.7fr + 3 x 190px`, soit ~640px de largeur
    minimale : ils débordaient dès que la zone de contenu passait sous ce seuil
    (Surface Pro 912px, barre latérale visible). Ils se répartissent désormais
-   d'eux-mêmes, de 4 colonnes sur grand écran à 1 sur téléphone. */
+   d'eux-mêmes, de plusieurs colonnes sur grand écran à 1 sur téléphone. */
 .students-filters {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
 }
 
 /* ---------------------------------------------------------------------------

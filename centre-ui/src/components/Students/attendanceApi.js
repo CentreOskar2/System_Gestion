@@ -172,7 +172,7 @@ export async function updateAttendanceEvent(event, { date, type, groupId, subjec
 // Noms des comptes : { names: { [compte]: nom }, staffIds }. Un professeur a son
 // compte à part (migration 051) ; staffIds : ceux de l'administration. Un nom
 // introuvable n'empêche pas d'afficher les pointages.
-async function fetchPeople(accountIds) {
+export async function fetchPeople(accountIds) {
   const ids = [...new Set(accountIds.filter(Boolean))]
   if (ids.length === 0) return { names: {}, staffIds: new Set() }
   const [staff, teachers] = await Promise.all([

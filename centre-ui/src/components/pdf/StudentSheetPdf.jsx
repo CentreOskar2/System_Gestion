@@ -2,6 +2,7 @@ import { Document, Page, View, Text, Image, StyleSheet } from '@react-pdf/render
 import { pdfStyles, colors, BRAND_NAME, LOGO_SRC, formatMoney, PDF_FONT_FAMILY } from './pdfStyles'
 import { initials } from '../Students/utils/studentHelpers'
 import { paymentDayOf } from '../Accounting/monthUtils'
+import { formatGrade, GRADE_MAX, GRADE_SLOTS } from '../Students/gradesApi'
 
 const styles = StyleSheet.create({
   header: {
@@ -118,6 +119,11 @@ const styles = StyleSheet.create({
   colSubject: { width: '34%' },
   colGroup: { width: '33%' },
   colFee: { width: '33%', textAlign: 'right' },
+  colSlotSubject: { width: '28%' },
+  colSlotSession: { width: '16%' },
+  colSlot: { width: '14%' },
+  colSlotAverage: { width: '14%', textAlign: 'right', fontWeight: 700 },
+  gradesGap: { marginTop: 10 },
   colGradeSubject: { width: '28%' },
   colGradeValue: { width: '18%' },
   colGradeExam: { width: '18%' },
@@ -137,12 +143,29 @@ const styles = StyleSheet.create({
   },
 })
 
+const gradeText = (value) => (value === null || value === undefined ? '—' : formatGrade(value))
+
 function GridItem({ label, value }) {
   return (
     <View style={styles.gridItem}>
       <Text style={styles.gridLabel}>{label}</Text>
       <Text style={styles.gridValue}>{value || '—'}</Text>
     </View>
+  )
+}
+
+// Le titre et l'en-tête restent avec la première ligne : jamais seuls en bas de
+// page.
+function GradeTable({ title, head, rows }) {
+  return (
+    <>
+      <View wrap={false}>
+        {title ? <Text style={styles.sectionTitle}>{title}</Text> : null}
+        {head}
+        {rows[0]}
+      </View>
+      {rows.slice(1)}
+    </>
   )
 }
 
@@ -238,20 +261,51 @@ export default function StudentSheetPdf({ data }) {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Notes scolaires</Text>
-          {grades.length === 0 ? (
-            <Text style={styles.empty}>Aucune note enregistrée.</Text>
-          ) : (
+          {grades.semesters.length === 0 && grades.others.length === 0 && (
             <>
-              <View style={pdfStyles.tableHeadRow}>
-                <Text style={styles.colGradeSubject}>Matière</Text>
-                <Text style={styles.colGradeValue}>Note (/20)</Text>
-                <Text style={styles.colGradeExam}>N° Examen</Text>
-                <Text style={styles.colGradeSession}>Session</Text>
-                <Text style={styles.colGradeDate}>Date</Text>
-              </View>
-              {grades.map((grade) => (
-                <View style={pdfStyles.tableRow} key={grade.id}>
+              <Text style={styles.sectionTitle}>Notes scolaires</Text>
+              <Text style={styles.empty}>Aucune note enregistrée.</Text>
+            </>
+          )}
+          {grades.semesters.length > 0 && (
+            <GradeTable
+              title="Notes scolaires"
+              head={
+                <View style={pdfStyles.tableHeadRow}>
+                  <Text style={styles.colSlotSubject}>Matière</Text>
+                  <Text style={styles.colSlotSession}>Semestre</Text>
+                  {GRADE_SLOTS.map((slot) => (
+                    <Text style={styles.colSlot} key={slot}>Note {slot} (/{GRADE_MAX})</Text>
+                  ))}
+                  <Text style={styles.colSlotAverage}>Moyenne</Text>
+                </View>
+              }
+              rows={grades.semesters.map((semester) => (
+                <View style={pdfStyles.tableRow} key={semester.key} wrap={false}>
+                  <Text style={styles.colSlotSubject}>{semester.subject}</Text>
+                  <Text style={styles.colSlotSession}>{semester.session} · {semester.year}</Text>
+                  {GRADE_SLOTS.map((slot) => (
+                    <Text style={styles.colSlot} key={slot}>{gradeText(semester.slots[slot]?.value)}</Text>
+                  ))}
+                  <Text style={styles.colSlotAverage}>{gradeText(semester.average)}</Text>
+                </View>
+              ))}
+            />
+          )}
+          {grades.others.length > 0 && (
+            <GradeTable
+              title={grades.semesters.length === 0 ? 'Notes scolaires' : ''}
+              head={
+                <View style={[pdfStyles.tableHeadRow, grades.semesters.length > 0 ? styles.gradesGap : {}]}>
+                  <Text style={styles.colGradeSubject}>Matière</Text>
+                  <Text style={styles.colGradeValue}>Note (/{GRADE_MAX})</Text>
+                  <Text style={styles.colGradeExam}>N° Examen</Text>
+                  <Text style={styles.colGradeSession}>Session</Text>
+                  <Text style={styles.colGradeDate}>Date</Text>
+                </View>
+              }
+              rows={grades.others.map((grade) => (
+                <View style={pdfStyles.tableRow} key={grade.id} wrap={false}>
                   <Text style={styles.colGradeSubject}>{grade.subjects?.name || '—'}</Text>
                   <Text style={styles.colGradeValue}>{Number(grade.value)}</Text>
                   <Text style={styles.colGradeExam}>{grade.exam || '—'}</Text>
@@ -259,7 +313,7 @@ export default function StudentSheetPdf({ data }) {
                   <Text style={styles.colGradeDate}>{formatDate(grade.grade_date)}</Text>
                 </View>
               ))}
-            </>
+            />
           )}
         </View>
 

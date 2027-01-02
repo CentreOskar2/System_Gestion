@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Icon from '../Icon'
 import { attendanceItems } from '../Students/data/mockStudents'
-import { classKey, fetchClassAttendance, saveClassAttendance } from './teacherSpaceApi'
+import { fetchClassAttendance, saveClassAttendance } from './teacherSpaceApi'
 
 const itemById = Object.fromEntries(attendanceItems.map((item) => [item.id, item]))
 // Les deux motifs de presque tous les pointages : un seul geste.
@@ -18,9 +18,9 @@ const ownEvents = (student) =>
   student.events.filter((event) => event.mine).map(({ type, detail }) => ({ type, detail }))
 
 // Pointage du jour d'une classe. `draft` : { [élève]: événements saisis }, pour
-// les seuls élèves modifiés depuis le dernier enregistrement.
-export default function ClassAttendance({ item, draft, setDraft, onBack }) {
-  const key = classKey(item)
+// les seuls élèves modifiés depuis le dernier enregistrement. `tabs` : onglets de
+// la classe, sous son nom.
+export default function ClassAttendance({ item, draft, setDraft, draftKey, onBack, tabs }) {
   const [sheet, setSheet] = useState(null)
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState(null)
@@ -45,7 +45,7 @@ export default function ClassAttendance({ item, draft, setDraft, onBack }) {
 
   const change = (student, events) => {
     setSaved(false)
-    setDraft(key, (current) => {
+    setDraft(draftKey, (current) => {
       const next = { ...current }
       if (sameEvents(events, ownEvents(student))) delete next[student.id]
       else next[student.id] = events
@@ -91,7 +91,7 @@ export default function ClassAttendance({ item, draft, setDraft, onBack }) {
             : student
         ),
       }))
-      setDraft(key, () => ({}))
+      setDraft(draftKey, () => ({}))
       setSaved(true)
       setOpenId(null)
       load().catch(() => {})
@@ -119,6 +119,7 @@ export default function ClassAttendance({ item, draft, setDraft, onBack }) {
         </div>
         {sheet && <time dateTime={sheet.date}>{sheet.date.split('-').reverse().slice(0, 2).join('/')}</time>}
       </header>
+      {tabs}
 
       <main className="prof-main">
         {!sheet && !error && <p className="prof-message">Chargement des élèves...</p>}

@@ -13,12 +13,39 @@ import AddGradeModal from './AddGradeModal'
 import EditAttendanceModal from './EditAttendanceModal'
 import { formationRowPrice } from '../../Formations/formationsApi'
 import { eventPlaceLabel, fetchStudentEvents } from '../attendanceApi'
+import { fetchStudentGrades, formatGrade, GRADE_MAX, GRADE_SLOTS } from '../gradesApi'
 
 const formatAmount = (value) => `${Number(value || 0).toLocaleString('fr-FR')} DH`
 
 const formatDate = (value) => {
   const [year, month, day] = String(value || '').split('-')
   return year && month && day ? `${day}/${month}/${year}` : String(value || '—')
+}
+
+const NO_GRADES = { semesters: [], others: [] }
+
+// Instant enregistré → « 02/01/2027 à 14:05 ».
+const formatMoment = (value) => {
+  const date = new Date(value)
+  const time = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  return `${date.toLocaleDateString('fr-FR')} à ${time}`
+}
+
+// Une note d'un professeur, avec qui l'a saisie, et qui l'a changée ou effacée.
+function SlotGrade({ grade }) {
+  if (!grade) return <td>—</td>
+  return (
+    <td>
+      <span>{grade.value === null ? '—' : formatGrade(grade.value)}</span>
+      {grade.authorName && <small>Saisie par {grade.authorName} le {formatMoment(grade.created_at)}</small>}
+      {grade.updated_at && (
+        <small className="is-edited">
+          {grade.value === null ? 'Effacée' : 'Modifiée'}{grade.editorName && ` par ${grade.editorName}`} le {formatMoment(grade.updated_at)}
+          {' '}(avant : {grade.previous_value === null ? 'vide' : formatGrade(grade.previous_value)})
+        </small>
+      )}
+    </td>
+  )
 }
 
 function monthsBetween(from, to) {
@@ -74,7 +101,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
     let cancelled = false
     async function load() {
       try {
-        const [subsRes, paymentsRes, gradesRes, subjectRowsRes, registrationRes, formationRes, refundsRes] = await Promise.all([
+        const [subsRes, paymentsRes, studentGrades, subjectRowsRes, registrationRes, formationRes, refundsRes] = await Promise.all([
           supabase
             .from('student_subscriptions')
             .select('subject_id, group_id, teacher_id, pricing_type, monthly_price, subjects(name), groups(name)')
@@ -83,11 +110,11 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
             .from('student_payments')
             .select('month, amount, status, paid_at')
             .eq('student_id', student.id),
-          supabase
-            .from('student_grades')
-            .select('id, value, exam, session, grade_date, subjects(name)')
-            .eq('student_id', student.id)
-            .order('grade_date', { ascending: false }),
+          // Des notes illisibles n'empêchent pas d'afficher le reste de la fiche.
+          fetchStudentGrades(student.id).catch((err) => {
+            console.error(err)
+            return NO_GRADES
+          }),
           supabase
             .from('student_payment_subjects')
             .select('month, amount, paid_at')
@@ -109,7 +136,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
         if (cancelled) return
         setSubscriptions(subsRes.data || [])
         setPayments(paymentsRes.data || [])
-        setGrades(gradesRes.data || [])
+        setGrades(studentGrades)
         setCashTotals(cashTotalsOf({
           monthPayments: paymentsRes.data || [],
           subjectRows: subjectRowsRes.data || [],
@@ -122,7 +149,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
           console.error(err)
           setSubscriptions([])
           setPayments([])
-          setGrades([])
+          setGrades(NO_GRADES)
         }
       }
     }
@@ -203,7 +230,7 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
           data={{
             student,
             subscriptions: pdfSubscriptions,
-            grades: grades || [],
+            grades: grades || NO_GRADES,
             logEvents: pdfLogEvents,
             eventStats,
             periodLabel,
@@ -236,12 +263,11 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
   }
 
   const refreshGrades = async () => {
-    const { data } = await supabase
-      .from('student_grades')
-      .select('id, value, exam, session, grade_date, subjects(name)')
-      .eq('student_id', student.id)
-      .order('grade_date', { ascending: false })
-    setGrades(data || [])
+    try {
+      setGrades(await fetchStudentGrades(student.id))
+    } catch (err) {
+      console.error(err)
+    }
   }
 
   return (
@@ -377,27 +403,57 @@ export default function StudentSheetModal({ student, close, catalog = null }) {
             </header>
             {grades === null ? (
               <p className="sheet-empty">Chargement des notes...</p>
-            ) : grades.length === 0 ? (
-              <p className="sheet-empty">Aucune note enregistrée.</p>
             ) : (
-              <div className="sheet-grades-scroll">
-                <table>
-                  <thead>
-                    <tr><th>Matière</th><th>Note /20</th><th>N° examen</th><th>Session</th><th>Date</th></tr>
-                  </thead>
-                  <tbody>
-                    {grades.map((grade) => (
-                      <tr key={grade.id}>
-                        <td>{grade.subjects?.name || '—'}</td>
-                        <td><span>{Number(grade.value)}</span></td>
-                        <td>{grade.exam || '—'}</td>
-                        <td>{grade.session}</td>
-                        <td>{formatDate(grade.grade_date)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                {grades.semesters.length === 0 && grades.others.length === 0 && (
+                  <p className="sheet-empty">Aucune note enregistrée.</p>
+                )}
+                {grades.semesters.length > 0 && (
+                  <div className="sheet-grades-scroll">
+                    <table className="sheet-semester-grades">
+                      <thead>
+                        <tr>
+                          <th>Matière</th>
+                          <th>Semestre</th>
+                          {GRADE_SLOTS.map((slot) => <th key={slot}>Note {slot} /{GRADE_MAX}</th>)}
+                          <th>Moyenne</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {grades.semesters.map((semester) => (
+                          <tr key={semester.key}>
+                            <td>{semester.subject}</td>
+                            <td>{semester.session}<small>{semester.year}</small></td>
+                            {GRADE_SLOTS.map((slot) => <SlotGrade key={slot} grade={semester.slots[slot]} />)}
+                            <td><b>{semester.average === null ? '—' : formatGrade(semester.average)}</b></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {grades.others.length > 0 && (
+                  <div className="sheet-grades-scroll">
+                    {grades.semesters.length > 0 && <h4>Autres notes, ajoutées par l’administration</h4>}
+                    <table>
+                      <thead>
+                        <tr><th>Matière</th><th>Note /20</th><th>N° examen</th><th>Session</th><th>Date</th></tr>
+                      </thead>
+                      <tbody>
+                        {grades.others.map((grade) => (
+                          <tr key={grade.id}>
+                            <td>{grade.subjects?.name || '—'}</td>
+                            <td><span>{Number(grade.value)}</span></td>
+                            <td>{grade.exam || '—'}</td>
+                            <td>{grade.session}</td>
+                            <td>{formatDate(grade.grade_date)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </section>
           {/* Élève « formation seule » : pas de matière, la section serait vide. */}

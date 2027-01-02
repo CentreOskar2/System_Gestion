@@ -473,3 +473,10 @@ img.student-table-avatar {
 @media (max-width: 640px) { .attendance-fields, .attendance-grid { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .attendance-modal-wide footer { bottom: -26px; flex-wrap: wrap; margin: 20px -18px -26px; padding: 14px 18px; }.attendance-count { width: 100%; } }
 .sheet-event-author { display: block; margin-top: 2px; color: #647088; font-size: .8rem; }
+/* Notes 1 à 3 des professeurs, avec qui les a saisies ou changées. */
+.grades h4 { margin: 20px 0 0; color: #34425b; font-size: .9rem; }
+.grades .sheet-semester-grades { min-width: 720px; }
+.sheet-semester-grades td { vertical-align: top; }
+.sheet-semester-grades td:nth-child(2) { white-space: nowrap; }
+.sheet-semester-grades td small { display: block; max-width: 190px; margin-top: 3px; color: #647088; font-size: .76rem; line-height: 1.35; }
+.sheet-semester-grades td small.is-edited { color: #a14a05; }
